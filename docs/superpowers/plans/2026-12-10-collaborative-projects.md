@@ -38,8 +38,11 @@ The inputs/failure modes below are where the spec is most likely to be silently 
 
 ### Task 1: Backend project catalog and REST API
 
+**Setup:** add `pycrdt>=0.14,<0.15`, `pycrdt-websocket>=0.16,<0.17` and `pycrdt-store>=0.1.5,<0.2` to `backend/requirements.txt`, then run `pip install -r backend/requirements.txt`. The tests below import `pycrdt`.
+
 **Files:**
 - Modify: `backend/app/core/config.py`
+- Modify: `backend/requirements.txt`
 - Create: `backend/app/collab/__init__.py`
 - Create: `backend/app/collab/metadata.py`
 - Create: `backend/app/collab/runtime.py`
@@ -79,7 +82,9 @@ The inputs/failure modes below are where the spec is most likely to be silently 
 
   def set_collab_runtime(runtime: CollaborationRuntime | None) -> None: ...
   def get_collab_runtime() -> CollaborationRuntime | None: ...
-  class NullCollabRuntime: ...  # enabled=False, count/close/rename are no-ops
+  class NullCollabRuntime:
+      def __init__(self, enabled: bool = False, max_initial_state_bytes: int | None = None): ...
+      # enabled defaults False; online_count=0; close_room/rename_live are no-ops
   ```
 
 - [ ] **Step 1: Write the failing API tests**
@@ -192,7 +197,7 @@ COLLAB_DATA_DIR: str | None = None
 COLLAB_MAX_INITIAL_STATE_BYTES: int = 32 * 1024 * 1024
 ```
 
-Implement `metadata.py` with stdlib `sqlite3`. Use `configure_data_dir()` (module-level `_DATA_DIR`, default `Path(os.getenv("DATA_DIR", "data")) / "collab"`), `CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL, initial_state BLOB)` and `PRAGMA user_version=1`. `get_last_activity` opens `ystore.db` read-only (`file:...?mode=ro`, `uri=True`) and returns `MAX(timestamp) FROM yupdates WHERE path = ?`, returning `None` for a missing file/table. `delete_project_state` deletes from `yupdates`/`ycheckpoints`, tolerating missing tables. Name normalization: strip control characters, collapse whitespace, trim, max 80, empty → `"Untitled project"`. Project ids are `uuid4().hex`; validation is `^[0-9a-f]{32}$`.
+Implement `metadata.py` with stdlib `sqlite3`. Use `configure_data_dir()` (module-level `_DATA_DIR`, default `Path(os.getenv("DATA_DIR", "data")) / "collab"`), `CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at REAL NOT NULL, initial_state BLOB)` and `PRAGMA user_version=1`. Each operation opens a short-lived connection with `busy_timeout=5000`; wrap the blocking metadata calls used by async routes in `anyio.to_thread.run_sync` (or `fastapi.concurrency.run_in_threadpool`) so the event loop is not blocked. `get_last_activity` opens `ystore.db` read-only (`file:...?mode=ro`, `uri=True`) and returns `MAX(timestamp) FROM yupdates WHERE path = ?`, returning `None` for a missing file/table. `delete_project_state` deletes from `yupdates`/`ycheckpoints`, tolerating missing tables. Name normalization: strip control characters, collapse whitespace, trim, max 80, empty → `"Untitled project"`. Project ids are `uuid4().hex`; validation is `^[0-9a-f]{32}$`.
 
 - [ ] **Step 4: Implement the runtime seam and routes**
 
@@ -233,7 +238,7 @@ Expected: all tests pass.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add backend/app/core/config.py backend/app/collab backend/app/main.py test/backend/unit/test_collab_api.py
+git add backend/requirements.txt backend/app/core/config.py backend/app/collab backend/app/main.py test/backend/unit/test_collab_api.py
 git commit -m "feat(collab): add shared project catalog API"
 ```
 
@@ -259,6 +264,11 @@ git commit -m "feat(collab): add shared project catalog API"
   def make_store_factory(data_dir: Path) -> Callable[[str], SQLiteYStore]: ...
   def normalise_room_id(path: str) -> str | None: ...
   def make_on_connect(server: "CollabServer") -> Callable[[dict, dict], bool | Awaitable[bool]]: ...
+
+  class CollabRoom(YRoom):
+      project_id: str
+      def __init__(self, project_id: str, *, ystore: BaseYStore): ...
+      async def stop(self) -> None: ...  # stop ystore first, then super().stop()
 
   class CollabServer(WebsocketServer):
       enabled: bool
@@ -329,6 +339,7 @@ def test_origin_gate_rejects_foreign_browsers(tmp_path):
     gate = make_on_connect(server)
     assert gate({"type": "websocket.connect"}, {"path": f"/{pid}", "headers": [(b"origin", b"https://evil.example")]}) is True
     assert gate({"type": "websocket.connect"}, {"path": f"/{pid}", "headers": [(b"origin", b"http://localhost:5173"), (b"host", b"localhost:5173")]}) is False
+    assert gate({"type": "websocket.connect"}, {"path": f"/{pid}", "headers": [(b"origin", b"http://192.168.1.5:8000"), (b"host", b"192.168.1.5:8000")]}) is False
     assert gate({"type": "websocket.connect"}, {"path": "/not-a-project", "headers": []}) is True
 ```
 
@@ -371,6 +382,7 @@ In `CollabServer.get_room` (under one `anyio.Lock`):
 - [ ] **Step 4: Implement eviction/flush, idle grace, origin gate, and lifespan wiring**
 
 - `CollabServer` uses `super().__init__(rooms_ready=True, auto_clean_rooms=False)`.
+- Override `__aexit__` to `await self.shutdown()` before `super().__aexit__`, so a test context or a crash path flushes rooms; `shutdown()` must be idempotent.
 - `evict_room`: under the lock, pop the room, stop it, then write a full snapshot with a fresh store:
   ```python
   await room.stop()
@@ -405,7 +417,10 @@ git commit -m "feat(collab): add CRDT rooms with durable SQLite persistence"
 
 ### Task 3: Frontend document model, seed/hydrate, flags, and identity
 
+**Setup:** from `frontend/`, run `npm install yjs@^13 y-websocket@^3 y-protocols@^1`. Do **not** add `y-monaco`. The repo deliberately ignores lockfiles, so commit only `package.json`.
+
 **Files:**
+- Modify: `frontend/package.json`
 - Create: `frontend/src/collab/docSchema.ts`
 - Create: `frontend/src/collab/seed.ts`
 - Create: `frontend/src/collab/flags.ts`
@@ -492,6 +507,7 @@ import type { VlxPayload } from '../utils/vlxFile';
 import {
   COLLAB_SCHEMA_VERSION,
   encodeCollaborationSeed,
+  ensureCollabFile,
   mergeRemoteComponentProps,
   readDocToWorkspace,
   sanitiseComponentProperties,
@@ -504,7 +520,7 @@ const payload = (): VlxPayload => ({
   boards: [{ id: 'arduino-uno', boardKind: 'arduino-uno', x: 50, y: 50,
     activeFileGroupId: 'group-arduino-uno', languageMode: 'arduino' }],
   fileGroups: { 'group-arduino-uno': [{ name: 'sketch.ino', content: 'void setup(){}' }] },
-  folderGroups: {},
+  folderGroups: { 'group-arduino-uno': ['lib'] },
   components: [{ id: 'led1', metadataId: 'led', x: 10, y: 20,
     properties: { state: true, color: 'red' } } as never],
   wires: [],
@@ -522,6 +538,7 @@ describe('collab document', () => {
     expect(ws.fileGroups['group-arduino-uno'][0].content).toBe('void setup(){}');
     expect(ws.components[0].properties).toEqual({ color: 'red' });
     expect(ws.boards[0].id).toBe('arduino-uno');
+    expect(ws.folderGroups['group-arduino-uno']).toEqual(['lib']);
   });
 
   it('merges concurrent edits in the same Y.Text', () => {
@@ -561,6 +578,25 @@ describe('collab document', () => {
     expect(p.boards).toHaveLength(1);
     expect(p.fileGroups['group-arduino-uno']).toHaveLength(1);
     expect(atob(encodeCollaborationSeed(p, 'Demo')).length).toBeGreaterThan(0);
+  });
+
+  it('does not reseed an intentionally empty Y.Text', () => {
+    const doc = new Y.Doc();
+    const file = { id: 'f1', name: 'sketch.ino', content: 'hello', modified: false };
+    const text = ensureCollabFile(doc, file, 'g');
+    text.delete(0, text.length);
+    expect(ensureCollabFile(doc, { ...file, content: 'stale' }, 'g').toString()).toBe('');
+  });
+
+  it('preserves board options and SPIFFS uploads in the seed', () => {
+    const p = starterVlxPayload();
+    p.boards[0].boardOptions = { psram: true } as never;
+    p.boards[0].spiffsFiles = [{ name: 'a.txt', contentB64: 'YQ==' }];
+    const doc = new Y.Doc();
+    seedFromVlx(doc, p, 'Demo');
+    const ws = readDocToWorkspace(doc);
+    expect(ws.boards[0].boardOptions).toEqual({ psram: true });
+    expect(ws.boards[0].spiffsFiles).toEqual([{ name: 'a.txt', contentB64: 'YQ==' }]);
   });
 });
 ```
@@ -616,7 +652,7 @@ Expected: module-not-found failures.
 - [ ] **Step 3: Implement the pure document model**
 
 - `docSchema.ts`: map-name constants (`meta`, `fileMeta`, `fileTexts`, `folders`, `boards`, `boardAssets`, `components`, `componentProps`, `wires`), types, `sanitiseComponentProperties`, `mergeRemoteComponentProps`, `serialiseBoard` (delegates to the exported `serialisableBoard` from `utils/projectPayload.ts`), `serialiseBoardAssets`.
-- `seed.ts`: `seedFromVlx` writes all maps in one `doc.transact`; first file in a group gets `${groupId}-main`, the rest `crypto.randomUUID()`; `order` is the array index; `meta.name` and `meta.schemaVersion` are set. `ensureCollabFile(doc, file, groupId)` returns the existing `fileTexts` entry **as-is even if empty**, otherwise creates `fileMeta` + `fileTexts` in one transaction seeded from `file.content`. `readDocToWorkspace` reads the maps, builds a `RawProject` and uses `buildLoadPayload` for boards/components/wires, then attaches stable `WorkspaceFile` ids and folder arrays. `encodeCollaborationSeed` returns base64 of `Y.encodeStateAsUpdate(doc)`. `starterVlxPayload` uses the exported `DEFAULT_INO_CONTENT`.
+- `seed.ts`: `seedFromVlx` writes all maps in one `doc.transact`; first file in a group gets `${groupId}-main`, the rest `crypto.randomUUID()`; `order` is the array index; `meta.name` and `meta.schemaVersion` are set. `ensureCollabFile(doc, file, groupId)` returns the existing `fileTexts` entry **as-is even if empty**, otherwise creates `fileMeta` + `fileTexts` in one transaction seeded from `file.content`. `readDocToWorkspace` reads the maps, builds a `RawProject` and uses `buildLoadPayload` for boards/components/wires, then attaches stable `WorkspaceFile` ids and folder arrays. `encodeCollaborationSeed` returns base64 of `Y.encodeStateAsUpdate(doc)` using a chunked `btoa`/`atob` helper (do not spread a 32 MiB `Uint8Array` into `String.fromCharCode`). `starterVlxPayload` uses the exported `DEFAULT_INO_CONTENT`.
 - `flags.ts`, `identity.ts` as specified. `colorForName` returns a deterministic `hsl(...)` from a name hash.
 - `projectLoad.ts`: move `RawProject` and `buildLoadPayload` out of `ProjectByIdPage.tsx`; update its import.
 - `vlxFile.ts`: add optional `boardOptions` and `spiffsFiles` to the board type and `serialisableBoard`; `projectPayload.ts`: export its existing `serialisableBoard`.
@@ -630,7 +666,7 @@ Expected: pass.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add frontend/src/collab frontend/src/utils/vlxFile.ts frontend/src/utils/projectPayload.ts frontend/src/utils/projectLoad.ts frontend/src/store/useEditorStore.ts frontend/src/pages/ProjectByIdPage.tsx frontend/src/__tests__/collab-doc.test.ts frontend/src/__tests__/collab-flags.test.ts frontend/src/__tests__/collab-identity.test.ts
+git add frontend/package.json frontend/src/collab frontend/src/utils/vlxFile.ts frontend/src/utils/projectPayload.ts frontend/src/utils/projectLoad.ts frontend/src/store/useEditorStore.ts frontend/src/pages/ProjectByIdPage.tsx frontend/src/__tests__/collab-doc.test.ts frontend/src/__tests__/collab-flags.test.ts frontend/src/__tests__/collab-identity.test.ts
 git commit -m "feat(collab): add document schema, seed and identity primitives"
 ```
 
@@ -699,7 +735,16 @@ Expected: module-not-found.
 
 - [ ] **Step 3: Implement the service**
 
-Use the existing axios pattern (`withCredentials: true`, request interceptor setting `getApiBase()`). `collabWsBase` builds a `URL` from `apiBase` (resolved against `pageUrl`), swaps `http`/`https` for `ws`/`wss`, strips trailing slashes, and appends `/collab/ws`. `collabWsUrl` appends `encodeURIComponent(projectId)` to the base. `getCollabWebSocketUrl` calls `collabWsBase` with `window.location.href`.
+Use the existing axios pattern (`withCredentials: true`, request interceptor setting `getApiBase()`). The service functions call these paths relative to the `/api` base:
+
+- `GET /collab/status`
+- `GET /collab/projects`
+- `POST /collab/projects`
+- `GET /collab/projects/{id}`
+- `PATCH /collab/projects/{id}`
+- `DELETE /collab/projects/{id}`
+
+`collabWsBase` builds a `URL` from `apiBase` (resolved against `pageUrl`), swaps `http`/`https` for `ws`/`wss`, strips trailing slashes, and appends `/collab/ws`. `collabWsUrl` appends `encodeURIComponent(projectId)` to the base. `getCollabWebSocketUrl` calls `collabWsBase` with `window.location.href`.
 
 - [ ] **Step 4: Implement the list page and routes**
 
@@ -709,6 +754,7 @@ Use the existing axios pattern (`withCredentials: true`, request interceptor set
 - Show name, `N online`, relative last-edited time, Open / Rename / Delete. Delete uses the existing message dialog or a local confirmation.
 - `New project`: a small dialog with a name; `createProject(name, encodeCollaborationSeed(starterVlxPayload(), name))`; navigate to `/projects/${id}`.
 - `Import .vlx`: file input → `parseVlxFile` → prefill the name from `payload.name` or the filename → `createProject` → navigate.
+- Before create/import, fetch `getCollabStatus()` and show a clear message if `initial_state.length` (base64) exceeds `max_initial_state_bytes`; do not send an oversized body.
 - Show the access warning: “Anyone who can open this server can view, edit and delete these projects.”
 - `useSEO` with `noindex`.
 - Handle loading, error, empty, and backend-disabled states.
@@ -851,9 +897,21 @@ Expected: module-not-found.
 2. `getDisplayName() ?? 'Guest'` for now (Task 8 adds the modal).
 3. `connectCollabSession`; set the collab store.
 4. On sync: `readDocToWorkspace(doc)`; check schema version; `loadProjectState({boards, fileGroups: {}, folderGroups: {}, components, wires, activeBoardId})` (default options for now; Task 7 adds the no-seed options); then `hydrateCollabFiles(ws.fileGroups, ws.folderGroups, activeGroupId, activeFileId)`, where `activeGroupId = ws.boards.find(b => b.id === ws.activeBoardId)?.activeFileGroupId ?? Object.keys(ws.fileGroups)[0]` and `activeFileId = ws.fileGroups[activeGroupId]?.[0]?.id ?? null`. Start bridges in Tasks 6/7.
-5. Render `<EditorPage />` after hydration; before that, “Joining project…”.
-6. Cleanup: stop bridges, destroy session, reset store, reset the workspace to the starter via `loadProjectState`/`NewProjectDialog` helper.
-7. `beforeunload` when the provider is disconnected.
+5. Install the programmatic content writer before rendering the editor:
+   ```ts
+   installCollabFileWriter((groupId, fileId, content) => {
+     const file = useEditorStore.getState().fileGroups[groupId]?.find((f) => f.id === fileId);
+     if (!file) return;
+     const text = ensureCollabFile(doc, file, groupId);
+     if (text.toString() !== content) {
+       doc.transact(() => { text.delete(0, text.length); text.insert(0, content); }, 'velxio-store');
+     }
+   });
+   ```
+   Uninstall it on cleanup.
+6. Render `<EditorPage />` after hydration; before that, “Joining project…”.
+7. Cleanup: uninstall the writer, stop bridges, destroy session, reset store, reset the workspace to the starter via `loadProjectState`/`NewProjectDialog` helper.
+8. `beforeunload` when the provider is disconnected.
 
 `CodeEditor.tsx`:
 
@@ -899,6 +957,7 @@ git commit -m "feat(collab): add live session and concurrent code editing"
   ```
 - Store actions:
   ```ts
+  ensureFileGroup(groupId: string): void;
   applyRemoteFileAdd(file: WorkspaceFile, groupId: string, order: number): void;
   applyRemoteFileUpdate(fileId: string, patch: { name?: string; groupId?: string; order?: number }): void;
   applyRemoteFileRemove(fileId: string): void;
@@ -1037,6 +1096,7 @@ Create `frontend/src/__tests__/collab-circuit-bridge.test.ts`:
 ```ts
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import {
   applyCircuitSnapshot,
@@ -1046,6 +1106,7 @@ import {
 
 beforeEach(() => {
   useSimulatorStore.setState({ boards: [], components: [], wires: [], history: [], historyIndex: -1 });
+  useEditorStore.setState({ fileGroups: {}, folderGroups: {} });
 });
 
 const comp = (id: string, x: number, y: number) => ({ id, metadataId: 'led', x, y, properties: { color: 'red' } });
@@ -1086,6 +1147,16 @@ describe('circuit bridge', () => {
     }));
     applyCircuitSnapshot(doc, readCircuitSnapshot());
     expect(useSimulatorStore.getState().wires).toHaveLength(0);
+  });
+
+  it('adds a remote board without seeding default files', () => {
+    const doc = new Y.Doc();
+    doc.getMap('boards').set('b1', JSON.stringify({
+      id: 'b1', boardKind: 'arduino-uno', x: 1, y: 2, activeFileGroupId: 'group-b1',
+    }));
+    applyCircuitSnapshot(doc, { boards: [], components: [], wires: [] });
+    expect(useSimulatorStore.getState().boards.find((b) => b.id === 'b1')).toBeTruthy();
+    expect(useEditorStore.getState().fileGroups['group-b1']).toEqual([]);
   });
 });
 ```
@@ -1200,7 +1271,7 @@ git commit -m "feat(collab): add presence, project chrome and shared-workspace g
 ### Task 9: Deployment, documentation, and end-to-end verification
 
 **Files:**
-- Modify: `backend/requirements.txt`
+- Verify: `backend/requirements.txt` (Task 1 added the pycrdt packages)
 - Modify: `docker/nginx.conf`
 - Modify: `docker/entrypoint.sh`
 - Modify: `frontend/vite.config.ts`
@@ -1212,7 +1283,7 @@ git commit -m "feat(collab): add presence, project chrome and shared-workspace g
 
 - [ ] **Step 1: Add runtime/deployment configuration**
 
-- `backend/requirements.txt`: add the three pycrdt packages.
+- `backend/requirements.txt`: confirm the three pycrdt packages added in Task 1 are present.
 - `docker/nginx.conf`: add the upgrade-aware `/api/collab/ws/` location before `/api/`, and `client_max_body_size 64m;` in the server block.
 - `frontend/vite.config.ts`: `ws: true` on the `/api` proxy. If the build pulls in the Node `ws` package, alias `ws` to an empty module.
 - `docker/entrypoint.sh`: keep the single-worker `uvicorn` invocation and add an explicit `--ws-max-size 16777216` so large Yjs messages do not hit a future default; document why.
@@ -1242,7 +1313,7 @@ npm run lint
 npm run build:docker
 ```
 
-Expected: all commands pass. `npm run build:docker` must not fail on `ws` resolution or Monaco.
+Expected: all commands pass. `npm run build:docker` must not fail on `ws` resolution or Monaco. Before merging, also run the full suites (`pytest` from the repo root and `npm test` from `frontend/`); if the full frontend suite is too slow for the session, at minimum run the collab files plus `npm run lint` and note the skipped command in the PR.
 
 - [ ] **Step 4: Manual two-profile acceptance**
 
@@ -1264,7 +1335,7 @@ Use two browser profiles (not two tabs; they share `localStorage`):
 - [ ] **Step 5: Commit**
 
 ```bash
-git add backend/requirements.txt docker/nginx.conf docker/entrypoint.sh frontend/vite.config.ts .gitignore .env.example README.md docs/ARCHITECTURE.md CLAUDE.md frontend/src/i18n/locales
+git add docker/nginx.conf docker/entrypoint.sh frontend/vite.config.ts .gitignore .env.example README.md docs/ARCHITECTURE.md CLAUDE.md frontend/src/i18n/locales
 git commit -m "chore(collab): wire deployment, docs and verification"
 ```
 
