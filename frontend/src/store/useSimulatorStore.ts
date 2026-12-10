@@ -1763,7 +1763,13 @@ interface SimulatorState {
   boards: BoardInstance[];
   activeBoardId: string | null;
 
-  addBoard: (boardKind: BoardKind, x: number, y: number, explicitId?: string) => string;
+  addBoard: (
+    boardKind: BoardKind,
+    x: number,
+    y: number,
+    explicitId?: string,
+    options?: { seedProject?: boolean },
+  ) => string;
   /** Recreate an ESP32-family board's simulation bridge + shim through the
    *  Esp32BridgeFactory seam. Called by the pro overlay after it installs a
    *  factory (the overlay loads via async import, so a deep-linked example
@@ -1779,14 +1785,17 @@ interface SimulatorState {
   /** Reload the entire workspace from a saved project payload. Tears down
    *  all current boards, recreates them with their saved IDs (so wire
    *  endpoints remain valid), restores file groups, components, wires. */
-  loadProjectState: (payload: {
-    boards: BoardInstance[];
-    fileGroups: Record<string, { name: string; content: string }[]>;
-    folderGroups?: Record<string, string[]>;
-    components: Component[];
-    wires: Wire[];
-    activeBoardId: string | null;
-  }) => void;
+  loadProjectState: (
+    payload: {
+      boards: BoardInstance[];
+      fileGroups: Record<string, { name: string; content: string }[]>;
+      folderGroups?: Record<string, string[]>;
+      components: Component[];
+      wires: Wire[];
+      activeBoardId: string | null;
+    },
+    options?: { seedFileGroups?: boolean; seedBoardProjects?: boolean },
+  ) => void;
   updateBoard: (boardId: string, updates: Partial<BoardInstance>) => void;
   /** Turn a board 90 degrees clockwise and re-stamp its wire endpoints. A
    *  board seated on a breadboard turns 180 degrees instead and re-seats (a
@@ -1951,6 +1960,9 @@ interface SimulatorState {
   /** Recompute the breadboard seating wires (bb: true) of one component. */
   reseatComponentOnBreadboard: (id: string) => void;
   updateComponentState: (id: string, state: boolean) => void;
+  /** Apply authored properties from a remote collaborator without clearing
+   *  local runtime/live values. */
+  applyRemoteComponentProps: (id: string, props: Record<string, unknown>) => void;
   handleComponentEvent: (componentId: string, eventName: string, data?: unknown) => void;
   setComponents: (components: Component[]) => void;
   /**
@@ -2230,6 +2242,11 @@ interface LivePropertyRecord {
   live: unknown;
 }
 const liveSensorProperties = new Map<string, Map<string, LivePropertyRecord>>();
+
+/** Keys currently driven by a live sensor control, not authored properties. */
+export function livePropertyKeys(componentId: string): ReadonlySet<string> {
+  return new Set(liveSensorProperties.get(componentId)?.keys() ?? []);
+}
 
 const sameValue = (a: unknown, b: unknown): boolean =>
   Object.is(a, b) ||
@@ -3077,7 +3094,14 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return true;
     },
 
-    addBoard: (boardKind: BoardKind, x: number, y: number, explicitId?: string) => {
+    addBoard: (
+      boardKind: BoardKind,
+      x: number,
+      y: number,
+      explicitId?: string,
+      options?: { seedProject?: boolean },
+    ) => {
+      const seedProject = options?.seedProject !== false;
       let id: string;
       if (explicitId) {
         id = explicitId;
@@ -3154,12 +3178,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // first Run on a freshly placed board would fail. QEMU-Linux boards seed
       // their guest script ('python'); everything else starts in Arduino mode.
       const seedMode = isPiBoardKind(boardKind) ? 'python' : 'arduino';
-      useEditorStore
-        .getState()
-        .createFileGroup(`group-${id}`, getBoardSeedFiles(boardKind, seedMode));
+      if (seedProject) {
+        useEditorStore
+          .getState()
+          .createFileGroup(`group-${id}`, getBoardSeedFiles(boardKind, seedMode));
+      } else {
+        useEditorStore.getState().createEmptyFileGroup(`group-${id}`);
+      }
       // The seed sketch includes the board's vendor library, so declare it in
       // the board's manifest (= the compile resolution scope) right away.
-      const seedLibs = getProBoard(boardKind)?.defaultLibraries;
+      const seedLibs = seedProject ? getProBoard(boardKind)?.defaultLibraries : undefined;
       if (seedLibs?.length) {
         set((s) => ({
           boards: s.boards.map((b) => (b.id === id ? { ...b, libraries: [...seedLibs] } : b)),
@@ -3819,7 +3847,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       return { kind: 'board', id };
     },
 
-    loadProjectState: (payload) => {
+    loadProjectState: (payload, options) => {
+      const seedFileGroups = options?.seedFileGroups !== false;
+      const seedBoardProjects = options?.seedBoardProjects !== false;
       const {
         stopSimulation,
         removeBoard,
@@ -3843,7 +3873,7 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
       // Recreate boards with their saved ids so wire endpoints (which embed
       // the literal board id) keep matching.
       payload.boards.forEach((b) => {
-        addBoard(b.boardKind, b.x, b.y, b.id);
+        addBoard(b.boardKind, b.x, b.y, b.id, { seedProject: seedBoardProjects });
         // Apply the rest of the saved fields that addBoard doesn't set.
         const patch: Partial<BoardInstance> = {};
         if (b.languageMode && b.languageMode !== 'arduino') patch.languageMode = b.languageMode;
@@ -3871,7 +3901,9 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
 
       // Replace editor file groups atomically. Skip groups that already exist
       // (createFileGroup is a no-op for existing ids) — overwrite their files.
-      useEditorStore.getState().replaceFileGroups(payload.fileGroups, payload.folderGroups);
+      if (seedFileGroups) {
+        useEditorStore.getState().replaceFileGroups(payload.fileGroups, payload.folderGroups);
+      }
 
       // Components and wires. Normalize the retired ssd1306-i2c / ssd1306-spi
       // ids (merged into the single auto-detecting `ssd1306`, issues #101/#215)
@@ -5453,6 +5485,24 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           ),
         };
       });
+    },
+
+    applyRemoteComponentProps: (id, props) => {
+      const comp = get().components.find((c) => c.id === id);
+      if (!comp) return;
+      const live = livePropertyKeys(id);
+      const next: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(comp.properties)) {
+        if (
+          key === 'state' ||
+          (key === 'value' && typeof value === 'boolean') ||
+          live.has(key)
+        ) {
+          next[key] = value;
+        }
+      }
+      Object.assign(next, props);
+      get().updateComponent(id, { properties: next });
     },
 
     handleComponentEvent: (_componentId, _eventName, _data) => {},

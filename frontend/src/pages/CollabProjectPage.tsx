@@ -18,6 +18,7 @@ import {
 import { getDisplayName } from '../collab/identity';
 import { installCollabFileWriter } from '../lib/collabFileWriter';
 import { startFileBridge } from '../collab/fileBridge';
+import { startCircuitBridge } from '../collab/circuitBridge';
 
 function resetWorkspaceToStarter(): void {
   const doc = new Y.Doc();
@@ -52,6 +53,8 @@ export const CollabProjectPage: React.FC = () => {
     let cancelled = false;
     let session: CollabSession | null = null;
     let stopFileBridge: (() => void) | null = null;
+    let stopCircuitBridge: (() => void) | null = null;
+    let circuitRaf = 0;
     let statusHandler: ((event: { status: 'connected' | 'disconnected' | 'connecting' }) => void) | null =
       null;
     let syncHandler: ((synced: boolean) => void) | null = null;
@@ -107,14 +110,17 @@ export const CollabProjectPage: React.FC = () => {
           return;
         }
         setSchemaVersion(workspace.schemaVersion);
-        useSimulatorStore.getState().loadProjectState({
-          boards: workspace.boards,
-          fileGroups: {},
-          folderGroups: {},
-          components: workspace.components as never[],
-          wires: workspace.wires,
-          activeBoardId: workspace.activeBoardId,
-        });
+        useSimulatorStore.getState().loadProjectState(
+          {
+            boards: workspace.boards,
+            fileGroups: {},
+            folderGroups: {},
+            components: workspace.components as never[],
+            wires: workspace.wires,
+            activeBoardId: workspace.activeBoardId,
+          },
+          { seedFileGroups: false, seedBoardProjects: false },
+        );
         const groupId =
           workspace.boards.find((b) => b.id === workspace.activeBoardId)?.activeFileGroupId ??
           Object.keys(workspace.fileGroups)[0] ??
@@ -137,6 +143,9 @@ export const CollabProjectPage: React.FC = () => {
           }
         });
         stopFileBridge = startFileBridge(session.doc);
+        circuitRaf = window.requestAnimationFrame(() => {
+          if (!cancelled && session) stopCircuitBridge = startCircuitBridge(session.doc);
+        });
 
         if (!cancelled) setReady(true);
       } catch (err) {
@@ -151,7 +160,9 @@ export const CollabProjectPage: React.FC = () => {
 
     return () => {
       cancelled = true;
+      cancelAnimationFrame(circuitRaf);
       installCollabFileWriter(null);
+      stopCircuitBridge?.();
       stopFileBridge?.();
       if (beforeUnload) window.removeEventListener('beforeunload', beforeUnload);
       if (session) {
