@@ -287,6 +287,10 @@ export const CodeEditor = () => {
           if (activeFileId) setFileContent(activeFileId, value || '');
         }}
         options={{
+          // In a shared file, Monaco's native right-click Undo would undo
+          // remote edits. Keyboard/Edit-menu undo is routed to Y.UndoManager;
+          // the context menu is disabled until it can be replaced safely.
+          contextmenu: !collabDoc,
           minimap: { enabled: true },
           fontSize,
           automaticLayout: true,

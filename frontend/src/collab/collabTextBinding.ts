@@ -225,8 +225,10 @@ export class CollabTextBinding {
       if (!anchor || !head || anchor.type !== this.ytext || head.type !== this.ytext) return;
       const a = this.model.getPositionAt(anchor.index);
       const h = this.model.getPositionAt(head.index);
-      const start = anchor.index < head.index ? a : h;
-      const end = anchor.index < head.index ? h : a;
+      const forward = anchor.index < head.index;
+      const start = forward ? a : h;
+      const end = forward ? h : a;
+      const headClass = `yRemoteSelectionHead yRemoteSelectionHead-${clientId}`;
       decorations.push({
         range: new this.monaco.Range(
           start.lineNumber,
@@ -236,7 +238,7 @@ export class CollabTextBinding {
         ),
         options: {
           className: `yRemoteSelection yRemoteSelection-${clientId}`,
-          beforeContentClassName: `yRemoteSelectionHead yRemoteSelectionHead-${clientId}`,
+          ...(forward ? { afterContentClassName: headClass } : { beforeContentClassName: headClass }),
         },
       });
     });
