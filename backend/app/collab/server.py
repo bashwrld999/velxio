@@ -16,7 +16,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import anyio
-from pycrdt import Map
+from pycrdt import Map, create_awareness_message
 from pycrdt.store import SQLiteYStore, YDocNotFound
 from pycrdt.websocket import WebsocketServer, YRoom
 
@@ -64,8 +64,16 @@ class CollabRoom(YRoom):
         super().__init__(ready=False, ystore=ystore)
         self.project_id = project_id
         self.empty_since: float | None = None
+        self.awareness_task: asyncio.Task | None = None
 
     async def stop(self) -> None:
+        if self.awareness_task is not None:
+            self.awareness_task.cancel()
+            try:
+                await self.awareness_task
+            except (asyncio.CancelledError, Exception):
+                pass
+            self.awareness_task = None
         store = self.ystore
         if store is not None and store.started.is_set():
             try:
@@ -131,6 +139,7 @@ class CollabServer(WebsocketServer):
                     meta_map["name"] = meta.name
                 room.ready = True
                 await self.start_room(room)
+                room.awareness_task = asyncio.create_task(self._awareness_loop(room))
             return room
 
     async def evict_room(self, project_id: str) -> None:
@@ -178,6 +187,33 @@ class CollabServer(WebsocketServer):
                 await writer.encode_state_as_update(room.ydoc)
         except Exception:
             logger.exception("could not flush collaboration project %s", room.project_id)
+
+    async def _awareness_loop(self, room: CollabRoom) -> None:
+        """Re-send the room's awareness snapshot about once a second.
+
+        pycrdt-websocket relays awareness changes but does not send the
+        existing states to a client that just joined. Without this, a newcomer
+        waits for the other participants' ~15 s awareness refresh before their
+        names appear.
+        """
+        while True:
+            await asyncio.sleep(1)
+            if not room.clients:
+                continue
+            ids = list(room.awareness.states.keys())
+            if not ids:
+                continue
+            try:
+                message = create_awareness_message(room.awareness.encode_awareness_update(ids))
+            except Exception:
+                logger.debug("awareness snapshot failed for %s", room.project_id, exc_info=True)
+                continue
+            for client in list(room.clients):
+                try:
+                    await client.send(message)
+                except Exception:
+                    # A client may disconnect between the snapshot and send.
+                    pass
 
     async def _sweep_loop(self) -> None:
         while True:
