@@ -8,6 +8,7 @@ import { encodeCollaborationSeed, starterVlxPayload } from '../collab/seed';
 import {
   createProject,
   deleteProject,
+  duplicateProject,
   getCollabStatus,
   getProjects,
   renameProject,
@@ -140,6 +141,18 @@ export const ProjectsPage: React.FC = () => {
     }
   };
 
+  const handleDuplicate = async (project: CollabProjectSummary) => {
+    setBusy(true);
+    try {
+      await duplicateProject(project.id);
+      await refresh();
+    } catch {
+      setError('Could not duplicate the project.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDelete = async (project: CollabProjectSummary) => {
     if (!window.confirm(t('collab.list.deleteConfirm', 'Delete this project for everyone?'))) return;
     try {
@@ -224,6 +237,12 @@ export const ProjectsPage: React.FC = () => {
                   edited {relativeTime(project.last_activity)}
                 </div>
               </div>
+              <button
+                disabled={busy}
+                onClick={() => void handleDuplicate(project)}
+              >
+                Duplicate
+              </button>
               <button onClick={() => void handleRename(project)}>Rename</button>
               <button onClick={() => void handleDelete(project)}>Delete</button>
               <Link to={localize(`/projects/${project.id}`)}>Open</Link>

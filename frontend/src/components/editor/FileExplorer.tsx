@@ -835,11 +835,30 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
     setRenamingId(null);
   }, [renamingId, renameValue, renameFile]);
 
+  /** Names of other people viewing any of these files, if any. */
+  const remoteViewersOf = useCallback(
+    (fileIds: string[]): string[] => {
+      const names = new Set<string>();
+      for (const id of fileIds) {
+        for (const viewer of viewersByFile.get(id) ?? []) names.add(viewer.name);
+      }
+      return [...names];
+    },
+    [viewersByFile],
+  );
+
   const handleDelete = async (fileId: string, groupId: string) => {
     setContextMenu(null);
     const files = fileGroups[groupId] ?? [];
     if (files.length <= 1) return;
-    const confirmed = await showConfirmDialog(t('editor.fileExplorer.confirmDelete'), {
+    const viewers = remoteViewersOf([fileId]);
+    const message = viewers.length
+      ? t('editor.fileExplorer.confirmDeleteShared', {
+          names: viewers.join(', '),
+          defaultValue: '{{names}} is viewing this file. Delete it anyway?',
+        })
+      : t('editor.fileExplorer.confirmDelete');
+    const confirmed = await showConfirmDialog(message, {
       kind: 'error',
       title: t('editor.fileExplorer.contextMenu.delete'),
       confirmLabel: t('editor.fileExplorer.contextMenu.delete'),
@@ -913,12 +932,19 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
       deleteFolder(path);
       return;
     }
-    void showConfirmDialog(
-      t(
-        'editor.fileExplorer.confirmDeleteFolder',
-        `Delete the folder "${path}" and the ${inside.length} file(s) inside it?`,
-      ),
-    ).then((ok) => {
+    const viewers = remoteViewersOf(inside.map((f) => f.id));
+    const message = viewers.length
+      ? t('editor.fileExplorer.confirmDeleteFolderShared', {
+          names: viewers.join(', '),
+          path,
+          defaultValue:
+            '{{names}} is viewing a file in "{{path}}". Delete the folder anyway?',
+        })
+      : t(
+          'editor.fileExplorer.confirmDeleteFolder',
+          `Delete the folder "${path}" and the ${inside.length} file(s) inside it?`,
+        );
+    void showConfirmDialog(message).then((ok) => {
       if (ok) deleteFolder(path);
     });
   };

@@ -74,3 +74,34 @@ export async function renameProject(
 export async function deleteProject(id: string): Promise<void> {
   await api.delete(`/collab/projects/${id}`);
 }
+
+export async function duplicateProject(id: string): Promise<CollabProjectSummary> {
+  const { data } = await api.post<CollabProjectSummary>(
+    `/collab/projects/${id}/duplicate`,
+  );
+  return data;
+}
+
+export interface CollabSnapshotSummary {
+  id: number;
+  created_at: number;
+  size: number;
+}
+
+export async function listSnapshots(id: string): Promise<CollabSnapshotSummary[]> {
+  const { data } = await api.get<CollabSnapshotSummary[]>(
+    `/collab/projects/${id}/snapshots`,
+  );
+  return data;
+}
+
+export async function createSnapshot(id: string): Promise<CollabSnapshotSummary> {
+  const { data } = await api.post<CollabSnapshotSummary>(
+    `/collab/projects/${id}/snapshots`,
+  );
+  return data;
+}
+
+export async function restoreSnapshot(id: string, snapshotId: number): Promise<void> {
+  await api.post(`/collab/projects/${id}/snapshots/${snapshotId}/restore`);
+}

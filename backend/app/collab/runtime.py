@@ -17,6 +17,10 @@ class CollaborationRuntime(Protocol):
 
     async def rename_live(self, project_id: str, name: str) -> None: ...
 
+    async def snapshot_state(self, project_id: str) -> bytes | None: ...
+
+    async def restore_snapshot(self, project_id: str, state: bytes) -> None: ...
+
 
 class NullCollabRuntime:
     """No room server (disabled, pro overlay, or missing dependencies)."""
@@ -36,6 +40,12 @@ class NullCollabRuntime:
         return None
 
     async def rename_live(self, project_id: str, name: str) -> None:
+        return None
+
+    async def snapshot_state(self, project_id: str) -> bytes | None:
+        return None
+
+    async def restore_snapshot(self, project_id: str, state: bytes) -> None:
         return None
 
 

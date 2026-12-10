@@ -20,6 +20,7 @@ _DATA_DIR: Path | None = None
 
 DEFAULT_NAME = "Untitled project"
 MAX_NAME_LENGTH = 80
+SNAPSHOT_LIMIT = 20
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,14 @@ class ProjectMeta:
     name: str
     created_at: float
     initial_state: bytes | None
+
+
+@dataclass(frozen=True)
+class SnapshotMeta:
+    id: int
+    project_id: str
+    created_at: float
+    size: int
 
 
 def default_data_dir() -> Path:
@@ -70,7 +79,18 @@ def init_db() -> None:
             "created_at REAL NOT NULL, "
             "initial_state BLOB)"
         )
-        conn.execute("PRAGMA user_version = 1")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS snapshots ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "project_id TEXT NOT NULL, "
+            "created_at REAL NOT NULL, "
+            "state BLOB NOT NULL)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_snapshots_project "
+            "ON snapshots(project_id, created_at DESC, id DESC)"
+        )
+        conn.execute("PRAGMA user_version = 2")
 
 
 def validate_project_id(project_id: str) -> bool:
@@ -149,7 +169,69 @@ def delete_project_meta(project_id: str) -> bool:
         return False
     with _connect() as conn:
         cur = conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        conn.execute("DELETE FROM snapshots WHERE project_id = ?", (project_id,))
     return cur.rowcount > 0
+
+
+def add_snapshot(
+    project_id: str,
+    state: bytes,
+    *,
+    created_at: float | None = None,
+    limit: int = SNAPSHOT_LIMIT,
+) -> SnapshotMeta:
+    """Store a point-in-time copy and keep only the newest ``limit``."""
+    timestamp = time.time() if created_at is None else created_at
+    with _connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO snapshots (project_id, created_at, state) VALUES (?, ?, ?)",
+            (project_id, timestamp, state),
+        )
+        snapshot_id = int(cur.lastrowid)
+        conn.execute(
+            "DELETE FROM snapshots WHERE project_id = ? AND id NOT IN ("
+            "SELECT id FROM snapshots WHERE project_id = ? "
+            "ORDER BY created_at DESC, id DESC LIMIT ?)",
+            (project_id, project_id, limit),
+        )
+    return SnapshotMeta(
+        id=snapshot_id,
+        project_id=project_id,
+        created_at=timestamp,
+        size=len(state),
+    )
+
+
+def list_snapshots(project_id: str) -> list[SnapshotMeta]:
+    if not validate_project_id(project_id):
+        return []
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, project_id, created_at, length(state) AS size "
+            "FROM snapshots WHERE project_id = ? "
+            "ORDER BY created_at DESC, id DESC",
+            (project_id,),
+        ).fetchall()
+    return [
+        SnapshotMeta(
+            id=int(row["id"]),
+            project_id=row["project_id"],
+            created_at=float(row["created_at"]),
+            size=int(row["size"]),
+        )
+        for row in rows
+    ]
+
+
+def get_snapshot(project_id: str, snapshot_id: int) -> bytes | None:
+    if not validate_project_id(project_id):
+        return None
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT state FROM snapshots WHERE project_id = ? AND id = ?",
+            (project_id, snapshot_id),
+        ).fetchone()
+    return bytes(row["state"]) if row is not None else None
 
 
 def get_last_activity(project_id: str) -> float | None:

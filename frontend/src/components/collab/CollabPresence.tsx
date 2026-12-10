@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { Awareness } from 'y-protocols/awareness';
+import { jumpToUser } from '../../collab/jumpToUser';
 import { presenceUsers, samePresence, type PresenceUser } from '../../collab/presence';
 
 interface Props {
@@ -28,11 +29,28 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
   }
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: 6,
+        rowGap: 4,
+        minWidth: 0,
+      }}
+    >
       {users.map((user) => (
-        <span
+        <button
           key={user.clientId}
-          title={user.file ? `${user.name} · ${user.file}` : user.name}
+          type="button"
+          onClick={() => {
+            if (user.fileId) jumpToUser(user);
+          }}
+          title={
+            user.fileId
+              ? `Open ${user.name}'s file${user.file ? ` (${user.file})` : ''}`
+              : user.name
+          }
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -42,7 +60,10 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
             background: `${user.color}22`,
             border: `1px solid ${user.color}`,
             fontSize: 12,
+            font: 'inherit',
+            color: 'inherit',
             maxWidth: 260,
+            cursor: user.fileId ? 'pointer' : 'default',
           }}
         >
           <span
@@ -72,7 +93,7 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
               typing…
             </span>
           )}
-        </span>
+        </button>
       ))}
     </span>
   );

@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "backend"))
 
 from app.collab import metadata  # noqa: E402
 from app.collab.server import (  # noqa: E402
+    CollabASGIServer,
     CollabServer,
     _TrackedChannel,
     make_on_connect,
@@ -241,6 +242,44 @@ async def test_disconnect_retracts_the_state_for_other_clients(tmp_path):
             await observer_task
         except (asyncio.CancelledError, Exception):
             pass
+
+
+@pytest.mark.asyncio
+async def test_snapshot_state_returns_the_live_document(tmp_path):
+    pid = _make_project(tmp_path, "hello")
+    async with CollabServer(make_store_factory(tmp_path)) as server:
+        state = await server.snapshot_state(pid)
+        assert isinstance(state, bytes) and state
+
+
+@pytest.mark.asyncio
+async def test_restore_snapshot_drops_later_edits(tmp_path):
+    pid = _make_project(tmp_path, "hello")
+    async with CollabServer(make_store_factory(tmp_path)) as server:
+        room = await server.get_room(f"/{pid}")
+        snapshot = room.ydoc.get_update()
+        room.ydoc.get("t", type=Text).insert(5, " world")
+        assert str(room.ydoc.get("t", type=Text)) == "hello world"
+
+        await server.restore_snapshot(pid, snapshot)
+        restored = await server.get_room(f"/{pid}")
+        assert str(restored.ydoc.get("t", type=Text)) == "hello"
+
+
+@pytest.mark.asyncio
+async def test_rejected_handshake_sends_a_close_frame():
+    sent: list[dict] = []
+    received = [{"type": "websocket.connect"}]
+
+    async def receive() -> dict:
+        return received.pop(0)
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    server = CollabASGIServer(object(), on_connect=lambda message, scope: True)
+    await server({"type": "websocket", "path": "/x"}, receive, send)
+    assert sent == [{"type": "websocket.close", "code": 4004}]
 
 
 @pytest.mark.asyncio

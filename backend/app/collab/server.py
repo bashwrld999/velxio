@@ -19,13 +19,15 @@ from urllib.parse import urlsplit
 import anyio
 from pycrdt import (
     Decoder,
+    Doc,
     Map,
     YMessageType,
     create_awareness_message,
     read_message,
 )
 from pycrdt.store import SQLiteYStore, YDocNotFound
-from pycrdt.websocket import WebsocketServer, YRoom
+from pycrdt.websocket import ASGIServer, WebsocketServer, YRoom
+from pycrdt.websocket.asgi_server import ASGIWebsocket
 
 from app.collab import metadata
 from app.collab.origin import allowed_origins
@@ -89,7 +91,7 @@ class _TrackedChannel:
         self._track(message)
         return message
 
-    async def close(self) -> None:
+    async def close(self, code: int = 4004, reason: str = "Project deleted") -> None:
         close = getattr(self._channel, "close", None)
         if callable(close):
             result = close()
@@ -100,9 +102,7 @@ class _TrackedChannel:
         # protocol has no close(), so send the websocket close frame directly.
         asgi_send = getattr(self._channel, "_send", None)
         if asgi_send is not None:
-            await asgi_send(
-                {"type": "websocket.close", "code": 4004, "reason": "Project deleted"}
-            )
+            await asgi_send({"type": "websocket.close", "code": code, "reason": reason})
 
     def __aiter__(self) -> "_TrackedChannel":
         return self
@@ -132,6 +132,7 @@ class CollabRoom(YRoom):
         self.project_id = project_id
         self.empty_since: float | None = None
         self.awareness_task: asyncio.Task | None = None
+        self.snapshot_task: asyncio.Task | None = None
 
     async def serve(self, channel: Any) -> None:
         tracked = _TrackedChannel(channel)
@@ -159,13 +160,15 @@ class CollabRoom(YRoom):
             )
 
     async def stop(self) -> None:
-        if self.awareness_task is not None:
-            self.awareness_task.cancel()
-            try:
-                await self.awareness_task
-            except (asyncio.CancelledError, Exception):
-                pass
-            self.awareness_task = None
+        for task_name in ("awareness_task", "snapshot_task"):
+            task = getattr(self, task_name)
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
+                setattr(self, task_name, None)
         store = self.ystore
         if store is not None and store.started.is_set():
             try:
@@ -232,6 +235,14 @@ class CollabServer(WebsocketServer):
                 room.ready = True
                 await self.start_room(room)
                 room.awareness_task = asyncio.create_task(self._awareness_loop(room))
+                room.snapshot_task = asyncio.create_task(self._snapshot_loop(room))
+                # Give a fresh session a restore point immediately.
+                try:
+                    await asyncio.to_thread(
+                        metadata.add_snapshot, project_id, room.ydoc.get_update()
+                    )
+                except Exception:  # pragma: no cover - disk failure
+                    logger.debug("initial snapshot failed for %s", project_id, exc_info=True)
             return room
 
     async def evict_room(self, project_id: str) -> None:
@@ -266,6 +277,44 @@ class CollabServer(WebsocketServer):
             if room is None:
                 return
             room.ydoc.get("meta", type=Map)["name"] = name
+
+    async def snapshot_state(self, project_id: str) -> bytes | None:
+        """Current full state of a project, loading its room if needed."""
+        room = self.rooms.get(project_id)
+        if room is None:
+            try:
+                room = await self.get_room(f"/{project_id}")
+            except CollabLoadError:
+                return None
+        return room.ydoc.get_update()
+
+    async def restore_snapshot(self, project_id: str, state: bytes) -> None:
+        """Replace a project with a snapshot and make clients reload.
+
+        Yjs updates merge, so the old state cannot be overwritten in place:
+        the room is stopped, the stored updates are replaced with the
+        snapshot, and every client is closed with code 4005 so the SPA
+        reloads into the restored document.
+        """
+        async with self._lock:
+            room = self.rooms.pop(project_id, None)
+            if room is not None:
+                for channel in list(room.clients):
+                    try:
+                        await channel.close(code=4005, reason="Project restored")
+                    except Exception:
+                        logger.debug(
+                            "could not close a channel of %s", project_id, exc_info=True
+                        )
+                try:
+                    await room.stop()
+                except Exception:  # pragma: no cover - already stopped
+                    logger.debug("room stop failed for %s", project_id, exc_info=True)
+            await asyncio.to_thread(metadata.delete_project_state, project_id)
+            doc = Doc()
+            doc.apply_update(state)
+            async with self._store_factory(project_id) as writer:
+                await writer.encode_state_as_update(doc)
 
     def online_count(self, project_id: str) -> int:
         room = self.rooms.get(project_id)
@@ -348,6 +397,22 @@ class CollabServer(WebsocketServer):
                     # A client may disconnect between the snapshot and send.
                     pass
 
+    async def _snapshot_loop(self, room: CollabRoom) -> None:
+        """Keep a rolling history while people are actually editing."""
+        interval = int(getattr(settings, "COLLAB_SNAPSHOT_INTERVAL_SECONDS", 600))
+        interval = max(30, interval)
+        while True:
+            await asyncio.sleep(interval)
+            if not room.clients:
+                continue
+            try:
+                state = room.ydoc.get_update()
+                await asyncio.to_thread(metadata.add_snapshot, room.project_id, state)
+            except Exception:
+                logger.debug(
+                    "periodic snapshot failed for %s", room.project_id, exc_info=True
+                )
+
     async def _sweep_loop(self) -> None:
         while True:
             await asyncio.sleep(15)
@@ -369,6 +434,33 @@ def _headers(scope: dict[str, Any]) -> dict[str, str]:
         key.decode("latin-1").lower(): value.decode("latin-1")
         for key, value in scope.get("headers", [])
     }
+
+
+class CollabASGIServer(ASGIServer):
+    """ASGI server that closes rejected handshakes with a real close frame.
+
+    pycrdt's server returns without accepting or closing the socket, which
+    uvicorn reports as "ASGI callable returned without completing handshake"
+    (HTTP 500). Deleted projects and foreign origins hit that path.
+    """
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "websocket":
+            await super().__call__(scope, receive, send)
+            return
+        message = await receive()
+        if message.get("type") != "websocket.connect":
+            return
+        if self._on_connect is not None:
+            close = self._on_connect(message, scope)
+            if isawaitable(close):
+                close = await close
+            if close:
+                await send({"type": "websocket.close", "code": 4004})
+                return
+        await send({"type": "websocket.accept"})
+        websocket = ASGIWebsocket(receive, send, scope["path"], self._on_disconnect)
+        await self._websocket_server.serve(websocket)
 
 
 def make_on_connect(server: CollabServer):

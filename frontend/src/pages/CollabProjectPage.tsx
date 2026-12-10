@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import * as Y from 'yjs';
 import { EditorPage } from './EditorPage';
@@ -48,10 +48,25 @@ export const CollabProjectPage: React.FC = () => {
   const [ready, setReady] = useState(false);
   const [identity, setIdentity] = useState<string | null>(() => getDisplayName());
   const [namePrompt, setNamePrompt] = useState(() => getDisplayName() === null);
+  const projectName = useCollabStore((s) => s.projectName);
+  const status = useCollabStore((s) => s.status);
   const setProject = useCollabStore((s) => s.setProject);
   const setStatus = useCollabStore((s) => s.setStatus);
   const setProjectName = useCollabStore((s) => s.setProjectName);
   const setSchemaVersion = useCollabStore((s) => s.setSchemaVersion);
+  const originalTitle = useRef<string | null>(null);
+
+  useEffect(() => {
+    originalTitle.current = document.title;
+    return () => {
+      if (originalTitle.current !== null) document.title = originalTitle.current;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!projectName) return;
+    document.title = `${status === 'reconnecting' ? '● ' : ''}${projectName} — Velxio`;
+  }, [projectName, status]);
 
   useEffect(() => {
     if (!id) return;
@@ -62,6 +77,7 @@ export const CollabProjectPage: React.FC = () => {
     let cancelled = false;
     let session: CollabSession | null = null;
     let hydrated = false;
+    let restored = false;
     let stopFileBridge: (() => void) | null = null;
     let stopCircuitBridge: (() => void) | null = null;
     let stopFilePresence: (() => void) | null = null;
@@ -70,6 +86,7 @@ export const CollabProjectPage: React.FC = () => {
     let statusHandler: ((event: { status: 'connected' | 'disconnected' | 'connecting' }) => void) | null =
       null;
     let syncHandler: ((synced: boolean) => void) | null = null;
+    let closeHandler: ((event: CloseEvent | null) => void) | null = null;
     let beforeUnload: ((event: BeforeUnloadEvent) => void) | null = null;
 
     (async () => {
@@ -120,8 +137,23 @@ export const CollabProjectPage: React.FC = () => {
         syncHandler = (synced) => {
           if (!synced) setStatus('reconnecting');
         };
+        closeHandler = (event) => {
+          // The server restarted the document from a snapshot. Drop the local
+          // doc BEFORE reloading: otherwise y-websocket's automatic reconnect
+          // could re-upload the pre-restore state and undo the restore.
+          if (event?.code !== 4005 || restored) return;
+          restored = true;
+          try {
+            if (session) destroyCollabSession(session);
+          } catch {
+            // already disposed
+          }
+          session = null;
+          window.location.reload();
+        };
         session.provider.on('status', statusHandler);
         session.provider.on('sync', syncHandler);
+        session.provider.on('connection-close', closeHandler);
         beforeUnload = (event: BeforeUnloadEvent) => {
           if (!session?.provider.wsconnected) {
             // Let the browser warn before dropping in-memory offline edits.
@@ -221,6 +253,7 @@ export const CollabProjectPage: React.FC = () => {
       if (session) {
         if (statusHandler) session.provider.off('status', statusHandler);
         if (syncHandler) session.provider.off('sync', syncHandler);
+        if (closeHandler) session.provider.off('connection-close', closeHandler);
         if (metaObserver) session.doc.getMap<unknown>('meta').unobserve(metaObserver);
         destroyCollabSession(session);
       }

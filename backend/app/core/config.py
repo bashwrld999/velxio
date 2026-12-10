@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     )
     COLLAB_DATA_DIR: str | None = None
     COLLAB_MAX_INITIAL_STATE_BYTES: int = 32 * 1024 * 1024
+    COLLAB_SNAPSHOT_INTERVAL_SECONDS: int = 600
 
     # extra="ignore": tolerate legacy keys (DATA_DIR, SECRET_KEY, DATABASE_URL, …)
     # left over from pre-split .env files or from the velxio-prod overlay so the

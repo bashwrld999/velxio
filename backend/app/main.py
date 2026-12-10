@@ -31,8 +31,12 @@ try:
     from app.collab import metadata as collab_metadata
     from app.collab.routes import router as collab_router
     from app.collab.runtime import NullCollabRuntime, set_collab_runtime
-    from app.collab.server import CollabServer, make_on_connect, make_store_factory
-    from pycrdt.websocket import ASGIServer
+    from app.collab.server import (
+        CollabASGIServer,
+        CollabServer,
+        make_on_connect,
+        make_store_factory,
+    )
 
     _collab_imports_ok = True
 except ImportError as exc:  # pragma: no cover - exercised by a missing-dep smoke
@@ -44,7 +48,7 @@ except ImportError as exc:  # pragma: no cover - exercised by a missing-dep smok
 
     _collab_imports_ok = False
     CollabServer = None  # type: ignore[assignment,misc]
-    ASGIServer = None  # type: ignore[assignment,misc]
+    CollabASGIServer = None  # type: ignore[assignment,misc]
     make_on_connect = None  # type: ignore[assignment]
     make_store_factory = None  # type: ignore[assignment]
 
@@ -160,10 +164,10 @@ app.add_middleware(
 # server is stopped; the lifespan below starts it. When the feature is
 # disabled there is no mount, so clients get a failed handshake and the SPA
 # falls back to its disabled state.
-if _collab_server is not None and ASGIServer is not None and make_on_connect is not None:
+if _collab_server is not None and CollabASGIServer is not None and make_on_connect is not None:
     app.mount(
         "/api/collab/ws",
-        ASGIServer(_collab_server, on_connect=make_on_connect(_collab_server)),
+        CollabASGIServer(_collab_server, on_connect=make_on_connect(_collab_server)),
     )
 
 # Include routers

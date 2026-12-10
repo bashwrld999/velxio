@@ -34,6 +34,12 @@ class RenameProjectRequest(BaseModel):
     name: str
 
 
+class SnapshotSummary(BaseModel):
+    id: int
+    created_at: float
+    size: int
+
+
 def _runtime_or_503():
     runtime = get_collab_runtime()
     if runtime is None or not runtime.enabled:
@@ -98,6 +104,78 @@ async def get_project(project_id: str):
     if meta is None:
         raise HTTPException(status_code=404, detail="Project not found.")
     return _summary(meta, runtime)
+
+
+@router.post(
+    "/projects/{project_id}/duplicate",
+    response_model=ProjectSummary,
+    status_code=201,
+)
+async def duplicate_project(project_id: str):
+    runtime = _runtime_or_503()
+    meta = await run_in_threadpool(metadata.get_project_meta, project_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    state = await runtime.snapshot_state(project_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Project state not found.")
+    if len(state) > runtime.max_initial_state_bytes:
+        raise HTTPException(status_code=400, detail="Project state is too large.")
+    copy = await run_in_threadpool(
+        metadata.create_project_meta, f"{meta.name} (copy)", state
+    )
+    return _summary(copy, runtime)
+
+
+@router.get(
+    "/projects/{project_id}/snapshots",
+    response_model=list[SnapshotSummary],
+)
+async def list_project_snapshots(project_id: str):
+    _runtime_or_503()
+    meta = await run_in_threadpool(metadata.get_project_meta, project_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    rows = await run_in_threadpool(metadata.list_snapshots, project_id)
+    return [
+        SnapshotSummary(id=row.id, created_at=row.created_at, size=row.size)
+        for row in rows
+    ]
+
+
+@router.post(
+    "/projects/{project_id}/snapshots",
+    response_model=SnapshotSummary,
+    status_code=201,
+)
+async def create_project_snapshot(project_id: str):
+    runtime = _runtime_or_503()
+    meta = await run_in_threadpool(metadata.get_project_meta, project_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    state = await runtime.snapshot_state(project_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Project state not found.")
+    snapshot = await run_in_threadpool(metadata.add_snapshot, project_id, state)
+    return SnapshotSummary(
+        id=snapshot.id, created_at=snapshot.created_at, size=snapshot.size
+    )
+
+
+@router.post(
+    "/projects/{project_id}/snapshots/{snapshot_id}/restore",
+    status_code=204,
+)
+async def restore_project_snapshot(project_id: str, snapshot_id: int):
+    runtime = _runtime_or_503()
+    meta = await run_in_threadpool(metadata.get_project_meta, project_id)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    state = await run_in_threadpool(metadata.get_snapshot, project_id, snapshot_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="Snapshot not found.")
+    await runtime.restore_snapshot(project_id, state)
+    return Response(status_code=204)
 
 
 @router.patch("/projects/{project_id}", response_model=ProjectSummary)

@@ -5,6 +5,7 @@ import { collabUiEnabled } from '../../collab/flags';
 import { createProject, renameProject } from '../../services/collabService';
 import { encodeCollaborationSeed } from '../../collab/seed';
 import { buildVlxPayload } from '../../utils/vlxFile';
+import { CollabHistoryModal } from './CollabHistoryModal';
 import { CollabPresence } from './CollabPresence';
 import { CollabStatus } from './CollabStatus';
 
@@ -26,6 +27,7 @@ export const CollabChrome: React.FC = () => {
   const setProjectName = useCollabStore((s) => s.setProjectName);
   const navigate = useLocalizedNavigate();
   const [busy, setBusy] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const create = async () => {
     const name = window.prompt('Project name', 'Untitled project');
@@ -67,16 +69,19 @@ export const CollabChrome: React.FC = () => {
   };
 
   return (
-    <div
-      style={{
-        marginLeft: 'auto',
-        display: 'flex',
-        alignItems: 'center',
-        gap: 10,
-        paddingLeft: 12,
-        minWidth: 0,
-      }}
-    >
+    <>
+      <div
+        style={{
+          marginLeft: 'auto',
+          display: 'flex',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 10,
+          rowGap: 4,
+          paddingLeft: 12,
+          minWidth: 0,
+        }}
+      >
       <button
         style={{ ...buttonStyle, border: 'none', fontWeight: 600, maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
         title="Rename project"
@@ -94,9 +99,19 @@ export const CollabChrome: React.FC = () => {
       >
         Copy link
       </button>
-      <button style={buttonStyle} onClick={() => navigate('/projects')}>
-        Projects
+      <button style={buttonStyle} onClick={() => setHistoryOpen(true)}>
+        History
       </button>
-    </div>
+        <button style={buttonStyle} onClick={() => navigate('/projects')}>
+          Projects
+        </button>
+      </div>
+      {historyOpen && (
+        <CollabHistoryModal
+          projectId={projectId}
+          onClose={() => setHistoryOpen(false)}
+        />
+      )}
+    </>
   );
 };

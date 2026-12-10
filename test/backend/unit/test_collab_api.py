@@ -25,6 +25,8 @@ class FakeRuntime(NullCollabRuntime):
         self.closed: list[str] = []
         self.meta_still_there_when_closed: list[bool] = []
         self.renamed: list[tuple[str, str]] = []
+        self.snapshot: bytes | None = None
+        self.restored: tuple[str, bytes] | None = None
 
     def online_count(self, project_id):
         return 2
@@ -37,6 +39,12 @@ class FakeRuntime(NullCollabRuntime):
 
     async def rename_live(self, project_id, name):
         self.renamed.append((project_id, name))
+
+    async def snapshot_state(self, project_id):
+        return self.snapshot
+
+    async def restore_snapshot(self, project_id, state):
+        self.restored = (project_id, state)
 
 
 def _state(text: str = "hello") -> str:
@@ -76,6 +84,46 @@ def test_create_list_get_rename_delete(tmp_path):
     # reconnecting in that window is rejected instead of recreating the room.
     assert runtime.closed == [p["id"]]
     assert runtime.meta_still_there_when_closed == [False]
+
+
+def test_duplicate_copies_the_current_state(tmp_path):
+    runtime = FakeRuntime()
+    runtime.snapshot = base64.b64decode(_state("live state"))
+    c = _client(tmp_path, runtime)
+    p = c.post("/api/collab/projects", json={"name": "Demo", "initial_state": _state()}).json()
+
+    copy = c.post(f"/api/collab/projects/{p['id']}/duplicate")
+    assert copy.status_code == 201
+    body = copy.json()
+    assert body["name"] == "Demo (copy)"
+    assert body["id"] != p["id"]
+    assert metadata.get_project_meta(body["id"]).initial_state == runtime.snapshot
+
+
+def test_snapshots_list_create_and_restore(tmp_path):
+    runtime = FakeRuntime()
+    runtime.snapshot = base64.b64decode(_state("checkpoint"))
+    c = _client(tmp_path, runtime)
+    p = c.post("/api/collab/projects", json={"name": "Demo", "initial_state": _state()}).json()
+
+    created = c.post(f"/api/collab/projects/{p['id']}/snapshots")
+    assert created.status_code == 201
+    snapshot = created.json()
+    assert snapshot["size"] == len(runtime.snapshot)
+
+    listed = c.get(f"/api/collab/projects/{p['id']}/snapshots").json()
+    assert [item["id"] for item in listed] == [snapshot["id"]]
+
+    restored = c.post(f"/api/collab/projects/{p['id']}/snapshots/{snapshot['id']}/restore")
+    assert restored.status_code == 204
+    assert runtime.restored == (p["id"], runtime.snapshot)
+
+
+def test_snapshot_history_is_capped(tmp_path):
+    _client(tmp_path)
+    for _ in range(25):
+        metadata.add_snapshot("a" * 32, b"state", limit=20)
+    assert len(metadata.list_snapshots("a" * 32)) == 20
 
 
 def test_name_is_normalised_and_bad_state_is_rejected(tmp_path):
