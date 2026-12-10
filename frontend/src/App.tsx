@@ -1,4 +1,4 @@
-import { useEffect, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { EditorPage } from './pages/EditorPage';
 import { ExamplesPage } from './pages/ExamplesPage';
@@ -13,6 +13,7 @@ import { ImageToCodePage } from './pages/ImageToCodePage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { CollabProjectPage } from './pages/CollabProjectPage';
 import { collabRoutesEnabled, collabUiEnabled } from './collab/flags';
+import { getCollabStatus } from './services/collabService';
 import { LocaleSync } from './i18n/LocaleSync';
 import { NON_DEFAULT_LOCALES } from './i18n/config';
 import { useProRoutes, useProRoutesSettled } from './lib/proRoutes';
@@ -40,10 +41,35 @@ import './App.css';
 function RootRoute(): ReactElement | null {
   const proRoutes = useProRoutes();
   const settled = useProRoutesSettled();
+  const collabPossible = collabUiEnabled(import.meta.env);
+  const [collabAvailable, setCollabAvailable] = useState<boolean | null>(
+    collabPossible ? null : false,
+  );
+
+  useEffect(() => {
+    if (!collabPossible) {
+      setCollabAvailable(false);
+      return;
+    }
+    let alive = true;
+    getCollabStatus()
+      .then((status) => {
+        if (alive) setCollabAvailable(status.enabled);
+      })
+      .catch(() => {
+        if (alive) setCollabAvailable(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [collabPossible]);
+
   const proHome = proRoutes.find((r) => r.index);
   if (proHome) return proHome.element;
   if (import.meta.env.VITE_PRO_BUILD && !settled) return null;
-  return <Navigate to={collabUiEnabled(import.meta.env) ? '/projects' : '/editor'} replace />;
+  if (!collabPossible) return <Navigate to="/editor" replace />;
+  if (collabAvailable === null) return null;
+  return <Navigate to={collabAvailable ? '/projects' : '/editor'} replace />;
 }
 
 const ROOT_ELEMENT: ReactElement = <RootRoute />;

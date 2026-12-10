@@ -5,6 +5,7 @@ import type { editor as MonacoEditor } from 'monaco-editor';
 import { useEditorStore } from '../../store/useEditorStore';
 import { useCollabStore } from '../../store/useCollabStore';
 import { CollabTextBinding } from '../../collab/collabTextBinding';
+import { registerCollabUndoCommands } from '../../collab/undoCommands';
 import { ensureCollabFile } from '../../collab/seed';
 import '../../collab/collabCursors.css';
 import { useCompileLogsStore } from '../../store/useCompileLogsStore';
@@ -75,6 +76,7 @@ export const CodeEditor = () => {
       monaco: monacoApi,
     });
     bindingRef.current = binding;
+    registerCollabUndoCommands(instance, monacoApi, binding);
     return () => {
       binding.destroy();
       if (bindingRef.current === binding) bindingRef.current = null;

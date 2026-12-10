@@ -60,7 +60,7 @@ async def collab_status():
         "max_initial_state_bytes": (
             runtime.max_initial_state_bytes
             if runtime is not None
-            else settings.COLLAB_MAX_INITIAL_STATE_BYTES
+            else getattr(settings, "COLLAB_MAX_INITIAL_STATE_BYTES", 32 * 1024 * 1024)
         ),
     }
 

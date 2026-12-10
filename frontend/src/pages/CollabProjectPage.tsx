@@ -60,9 +60,11 @@ export const CollabProjectPage: React.FC = () => {
     }
     let cancelled = false;
     let session: CollabSession | null = null;
+    let hydrated = false;
     let stopFileBridge: (() => void) | null = null;
     let stopCircuitBridge: (() => void) | null = null;
     let circuitRaf = 0;
+    let metaObserver: (() => void) | null = null;
     let statusHandler: ((event: { status: 'connected' | 'disconnected' | 'connecting' }) => void) | null =
       null;
     let syncHandler: ((synced: boolean) => void) | null = null;
@@ -92,11 +94,26 @@ export const CollabProjectPage: React.FC = () => {
           session.awareness,
         );
         setStatus('live');
+        const meta = session.doc.getMap<unknown>('meta');
+        metaObserver = () => {
+          const name = meta.get('name');
+          if (typeof name === 'string') setProjectName(name);
+        };
+        meta.observe(metaObserver);
 
         statusHandler = (event) => {
           if (event.status === 'connected') setStatus('live');
           else if (event.status === 'connecting') setStatus('reconnecting');
-          else setStatus('reconnecting');
+          else {
+            setStatus('reconnecting');
+            // A deleted project rejects the handshake forever; tell the user
+            // instead of showing "Reconnecting…" indefinitely.
+            void getProject(id).catch((error) => {
+              if ((error as { response?: { status?: number } })?.response?.status === 404) {
+                setError('This project was deleted.');
+              }
+            });
+          }
         };
         syncHandler = (synced) => {
           if (!synced) setStatus('reconnecting');
@@ -140,6 +157,7 @@ export const CollabProjectPage: React.FC = () => {
           .getState()
           .hydrateCollabFiles(workspace.fileGroups, workspace.folderGroups, groupId, firstFile);
         useCollabStore.getState().setProjectName(workspace.name);
+        hydrated = true;
 
         installCollabFileWriter((writerGroup, fileId, content) => {
           const file = useEditorStore.getState().fileGroups[writerGroup]?.find((f) => f.id === fileId);
@@ -182,10 +200,11 @@ export const CollabProjectPage: React.FC = () => {
       if (session) {
         if (statusHandler) session.provider.off('status', statusHandler);
         if (syncHandler) session.provider.off('sync', syncHandler);
+        if (metaObserver) session.doc.getMap<unknown>('meta').unobserve(metaObserver);
         destroyCollabSession(session);
       }
       useCollabStore.getState().reset();
-      resetWorkspaceToStarter();
+      if (hydrated) resetWorkspaceToStarter();
     };
   }, [
     id,

@@ -3,6 +3,7 @@ import type { BoardInstance } from '../types/board';
 import type { Wire } from '../types/wire';
 import type { WorkspaceFile } from '../store/useEditorStore';
 import { DEFAULT_INO_CONTENT } from '../store/useEditorStore';
+import { generateUUID } from '../utils/uuid';
 import { buildLoadPayload, type RawProject } from '../utils/projectLoad';
 import type { VlxPayload } from '../utils/vlxFile';
 import {
@@ -46,7 +47,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function fileIdFor(groupId: string, index: number): string {
-  return index === 0 ? `${groupId}-main` : crypto.randomUUID();
+  return index === 0 ? `${groupId}-main` : generateUUID();
 }
 
 /** Map a .vlx snapshot into the shared document. */

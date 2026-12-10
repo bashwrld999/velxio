@@ -258,8 +258,16 @@ export function startCircuitBridge(doc: Y.Doc): () => void {
     timer = null;
     if (applyingRemote) return;
     const current = readCircuitSnapshot();
-    syncCircuitSnapshotToDoc(doc, previous, current);
-    previous = current;
+    // Yjs observers fire synchronously inside this transaction. Mark the
+    // push as local so those observers do not classify our own edit as a
+    // remote change (which would clear the local undo history).
+    applyingRemote = true;
+    try {
+      syncCircuitSnapshotToDoc(doc, previous, current);
+      previous = current;
+    } finally {
+      applyingRemote = false;
+    }
   };
 
   const unsubscribe = useSimulatorStore.subscribe(() => {
@@ -268,6 +276,7 @@ export function startCircuitBridge(doc: Y.Doc): () => void {
   });
 
   const onDocChange = () => {
+    if (applyingRemote) return;
     applyingRemote = true;
     try {
       applyCircuitSnapshot(doc, previous);

@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
 import { useEditorStore } from '../store/useEditorStore';
@@ -5,6 +6,7 @@ import { useSimulatorStore } from '../store/useSimulatorStore';
 import {
   applyCircuitSnapshot,
   readCircuitSnapshot,
+  startCircuitBridge,
   syncCircuitSnapshotToDoc,
 } from '../collab/circuitBridge';
 
@@ -78,6 +80,21 @@ describe('circuit bridge', () => {
     );
     applyCircuitSnapshot(doc, readCircuitSnapshot());
     expect(useSimulatorStore.getState().wires).toHaveLength(0);
+  });
+
+  it('keeps local undo history for a local edit and clears it for a remote one', async () => {
+    const doc = new Y.Doc();
+    const stop = startCircuitBridge(doc);
+    useSimulatorStore.getState().recordAddComponent(comp('c1', 0, 0));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(useSimulatorStore.getState().history.length).toBe(1);
+
+    doc.getMap('components').set(
+      'c2',
+      JSON.stringify({ id: 'c2', metadataId: 'led', x: 5, y: 6 }),
+    );
+    expect(useSimulatorStore.getState().history).toHaveLength(0);
+    stop();
   });
 
   it('adds a remote board without seeding default files', () => {

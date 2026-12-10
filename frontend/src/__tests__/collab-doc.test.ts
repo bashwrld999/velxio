@@ -28,7 +28,10 @@ const payload = (): VlxPayload => ({
     },
   ],
   fileGroups: {
-    'group-arduino-uno': [{ name: 'sketch.ino', content: 'void setup(){}' }],
+    'group-arduino-uno': [
+      { name: 'sketch.ino', content: 'void setup(){}' },
+      { name: 'lib.h', content: '#pragma once' },
+    ],
   },
   folderGroups: { 'group-arduino-uno': ['lib'] },
   components: [
@@ -51,6 +54,7 @@ describe('collab document', () => {
     const ws = readDocToWorkspace(doc);
     expect(ws.name).toBe('Demo');
     expect(ws.schemaVersion).toBe(COLLAB_SCHEMA_VERSION);
+    expect(ws.fileGroups['group-arduino-uno']).toHaveLength(2);
     expect(ws.fileGroups['group-arduino-uno'][0].id).toBe('group-arduino-uno-main');
     expect(ws.fileGroups['group-arduino-uno'][0].content).toBe('void setup(){}');
     expect(ws.components[0].properties).toEqual({ color: 'red' });

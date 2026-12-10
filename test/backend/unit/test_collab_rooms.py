@@ -95,6 +95,20 @@ def test_origin_gate_rejects_foreign_browsers(tmp_path):
         )
         is False
     )
+    # nginx's $host strips the port; the browser Origin keeps it.
+    assert (
+        gate(
+            {"type": "websocket.connect"},
+            {
+                "path": f"/{pid}",
+                "headers": [
+                    (b"origin", b"http://localhost:3080"),
+                    (b"host", b"localhost"),
+                ],
+            },
+        )
+        is False
+    )
     assert (
         gate({"type": "websocket.connect"}, {"path": "/not-a-project", "headers": []})
         is True

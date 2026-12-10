@@ -29,6 +29,8 @@ import { clearChipDrives } from '../../simulation/customChips/chipPinDrives';
 import { requestElectricalResolve } from '../../simulation/spice/electricalResolveHook';
 import { reportRunEvent } from '../../services/metricsService';
 import { useProjectStore } from '../../store/useProjectStore';
+import { useCollabStore } from '../../store/useCollabStore';
+import { blocksSharedWorkspace } from '../../lib/collabGuard';
 import { triggerDownloadVlx } from '../../utils/vlxFile';
 import {
   compileProgress,
@@ -1646,6 +1648,13 @@ export const EditorToolbar = ({
     if (!importInputRef.current) return;
     importInputRef.current.value = '';
     if (!file) return;
+    if (blocksSharedWorkspace('import', !!useCollabStore.getState().projectId)) {
+      showMessageDialog(
+        'Leave this shared project before importing a file. Use Projects → Import .vlx to create a new shared project.',
+        { kind: 'error' },
+      );
+      return;
+    }
     try {
       const result = await importProjectFile(file);
       if (result.kind === 'vlx') {

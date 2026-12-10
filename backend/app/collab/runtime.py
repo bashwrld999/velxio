@@ -24,7 +24,7 @@ class NullCollabRuntime:
     def __init__(self, enabled: bool = False, max_initial_state_bytes: int | None = None):
         self.enabled = enabled
         self.max_initial_state_bytes = (
-            settings.COLLAB_MAX_INITIAL_STATE_BYTES
+            getattr(settings, "COLLAB_MAX_INITIAL_STATE_BYTES", 32 * 1024 * 1024)
             if max_initial_state_bytes is None
             else max_initial_state_bytes
         )

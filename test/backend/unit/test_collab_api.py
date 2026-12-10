@@ -104,3 +104,21 @@ def test_last_activity_falls_back_to_created_at(tmp_path):
     c = _client(tmp_path)
     p = c.post("/api/collab/projects", json={"name": "x", "initial_state": _state()}).json()
     assert p["last_activity"] == p["created_at"]
+
+
+def test_velxio_collab_env_alias(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("VELXIO_COLLAB", "0")
+    assert Settings(_env_file=None).COLLAB_ENABLED is False
+
+
+def test_null_runtime_tolerates_overlay_settings(monkeypatch):
+    from app.collab import runtime
+
+    class OverlaySettings:
+        FRONTEND_URL = "https://velxio.example"
+
+    monkeypatch.setattr(runtime, "settings", OverlaySettings())
+    rt = runtime.NullCollabRuntime()
+    assert rt.max_initial_state_bytes == 32 * 1024 * 1024

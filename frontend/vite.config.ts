@@ -73,7 +73,9 @@ export default defineConfig(({ command }) => ({
     proxy: {
       '/api': {
         target: 'http://127.0.0.1:8001',
-        changeOrigin: true,
+        // Keep the browser's Host (e.g. localhost:5173) so the collaboration
+        // Origin gate can match it without knowing the proxy's internal port.
+        changeOrigin: false,
         ws: true,
       },
     },

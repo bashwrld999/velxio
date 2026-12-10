@@ -216,8 +216,14 @@ def make_on_connect(server: CollabServer):
         if origin.rstrip("/") in allowed_origins():
             return False
         host = headers.get("host")
-        if host and urlsplit(origin).netloc == host:
-            return False
+        if host:
+            # Compare hostnames, not netloc: nginx's $host (and several
+            # reverse proxies) strip the port, while Origin keeps it. Same
+            # host on a different port is still the same self-hosted server.
+            host_name = urlsplit(f"//{host}").hostname
+            origin_name = urlsplit(origin).hostname
+            if host_name and origin_name and host_name == origin_name:
+                return False
         return True
 
     return on_connect

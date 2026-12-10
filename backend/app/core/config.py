@@ -1,3 +1,4 @@
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 
 
@@ -23,7 +24,10 @@ class Settings(BaseSettings):
     # OSS collaboration. Disabled automatically when the pro overlay is
     # present; the overlay replaces this Settings class and may not define
     # these fields, so main.py reads them with getattr().
-    COLLAB_ENABLED: bool = True
+    COLLAB_ENABLED: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("VELXIO_COLLAB", "COLLAB_ENABLED"),
+    )
     COLLAB_DATA_DIR: str | None = None
     COLLAB_MAX_INITIAL_STATE_BYTES: int = 32 * 1024 * 1024
 
