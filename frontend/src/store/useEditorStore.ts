@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { generateUUID } from '../utils/uuid';
 import { isPiBoardKind } from '../types/board';
 import { getProBoard } from '../lib/proBoardRegistry';
+import { writeCollabFileContent } from '../lib/collabFileWriter';
 
 export interface WorkspaceFile {
   id: string;
@@ -404,6 +405,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         codeChangedSinceLastCompile: true,
       };
     });
+    writeCollabFileContent(get().activeGroupId, id, content);
   },
 
   markFileSaved: (id: string) => {
@@ -607,6 +609,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       );
       return { fileGroups: { ...s.fileGroups, [groupId]: groupFiles } };
     });
+    writeCollabFileContent(groupId, fileId, content);
   },
 
   addFileToGroup: (groupId: string, file: { name: string; content: string }) => {
@@ -650,6 +653,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         ...(s.activeGroupId === groupId ? { files: groupFiles } : {}),
       };
     });
+    writeCollabFileContent(groupId, fileId, content);
   },
 
   replaceFileGroups: (groups, folders) => {

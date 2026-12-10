@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useEditorStore } from '../../store/useEditorStore';
+import { useCollabStore } from '../../store/useCollabStore';
+import { CollabTextBinding } from '../../collab/collabTextBinding';
+import { ensureCollabFile } from '../../collab/seed';
+import '../../collab/collabCursors.css';
 import { useCompileLogsStore } from '../../store/useCompileLogsStore';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import { registerRetroAsm, LANGUAGE_ID as RETRO_ASM_ID } from './retroAsmLanguage';
@@ -49,6 +53,34 @@ export const CodeEditor = () => {
   // Shift+Alt+F run). Re-set on every file switch: the editor is keyed by
   // file id, so each file is a fresh instance and the old one is disposed.
   const [instance, setInstance] = useState<MonacoEditor.IStandaloneCodeEditor | null>(null);
+  const [monacoApi, setMonacoApi] = useState<Monaco | null>(null);
+  const collabDoc = useCollabStore((s) => s.doc);
+  const collabAwareness = useCollabStore((s) => s.awareness);
+  const bindingRef = useRef<CollabTextBinding | null>(null);
+
+  useEffect(() => {
+    if (!instance || !monacoApi || !collabDoc || !collabAwareness || manifestViewBoardId) {
+      return;
+    }
+    const model = instance.getModel();
+    const file = useEditorStore.getState().files.find((f) => f.id === activeFileId);
+    if (!model || !file) return;
+    const groupId = useEditorStore.getState().activeGroupId;
+    const ytext = ensureCollabFile(collabDoc, file, groupId);
+    const binding = new CollabTextBinding({
+      ytext,
+      model,
+      editor: instance,
+      awareness: collabAwareness,
+      monaco: monacoApi,
+    });
+    bindingRef.current = binding;
+    return () => {
+      binding.destroy();
+      if (bindingRef.current === binding) bindingRef.current = null;
+    };
+  }, [instance, monacoApi, collabDoc, collabAwareness, activeFileId, manifestViewBoardId]);
+
   useEffect(() => {
     // The read-only libraries.json view swaps the editor out without going
     // through onMount, so the last file's instance would otherwise linger.
@@ -116,18 +148,28 @@ export const CodeEditor = () => {
     let removeUndo: (() => void) | undefined;
     let removeRedo: (() => void) | undefined;
     const editHistory = (action: 'undo' | 'redo') => () => {
+      const binding = bindingRef.current;
+      if (binding) {
+        instance.focus();
+        if (action === 'undo') binding.undo();
+        else binding.redo();
+        return;
+      }
       instance.focus();
       instance.trigger('editMenu', action, null);
     };
     const updateHistoryCommands = () => {
+      const binding = bindingRef.current;
       const model = instance.getModel();
-      if (model?.canUndo()) {
+      const canUndo = binding ? binding.canUndo() : model?.canUndo();
+      if (canUndo) {
         removeUndo ??= registerEditorCommand('edit.undo', editHistory('undo'));
       } else {
         removeUndo?.();
         removeUndo = undefined;
       }
-      if (model?.canRedo()) {
+      const canRedo = binding ? binding.canRedo() : model?.canRedo();
+      if (canRedo) {
         removeRedo ??= registerEditorCommand('edit.redo', editHistory('redo'));
       } else {
         removeRedo?.();
@@ -194,7 +236,9 @@ export const CodeEditor = () => {
         height="100%"
         language={language}
         theme={theme}
-        value={activeFile?.content ?? ''}
+        {...(collabDoc
+          ? { defaultValue: activeFile?.content ?? '' }
+          : { value: activeFile?.content ?? '' })}
         // A model path (unique per group+file) lets Monaco's JSON language
         // service match chip.json against the schema registered below. Only
         // set for chip manifests — other files keep the default in-memory
@@ -235,7 +279,10 @@ export const CodeEditor = () => {
             });
           }
         }}
-        onMount={(ed) => setInstance(ed)}
+        onMount={(ed, monaco) => {
+          setInstance(ed);
+          setMonacoApi(monaco);
+        }}
         onChange={(value) => {
           if (activeFileId) setFileContent(activeFileId, value || '');
         }}

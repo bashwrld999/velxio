@@ -1,0 +1,21 @@
+.yRemoteSelection {
+  border-radius: 2px;
+}
+
+.yRemoteSelectionHead {
+  border-left: 2px solid;
+  border-right: 0;
+  border-top: 0;
+  border-bottom: 0;
+  margin-left: -1px;
+  position: relative;
+}
+
+.yRemoteSelectionHead::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: -14px;
+  width: 2px;
+  height: 14px;
+}

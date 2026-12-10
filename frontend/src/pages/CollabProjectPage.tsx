@@ -1,22 +1,171 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useLocalizedHref, useLocalizedNavigate } from '../i18n/useLocalizedNavigate';
-import { getProject } from '../services/collabService';
+import * as Y from 'yjs';
+import { EditorPage } from './EditorPage';
+import { useCollabStore } from '../store/useCollabStore';
+import { useEditorStore } from '../store/useEditorStore';
+import { useSimulatorStore } from '../store/useSimulatorStore';
+import { useLocalizedHref } from '../i18n/useLocalizedNavigate';
+import { getCollabStatus, getProject } from '../services/collabService';
+import { connectCollabSession, destroyCollabSession, type CollabSession } from '../collab/session';
+import {
+  COLLAB_SCHEMA_VERSION,
+  ensureCollabFile,
+  readDocToWorkspace,
+  seedFromVlx,
+  starterVlxPayload,
+} from '../collab/seed';
+import { getDisplayName } from '../collab/identity';
+import { installCollabFileWriter } from '../lib/collabFileWriter';
 
-/** Route shell; the live session is wired in the next task. */
+function resetWorkspaceToStarter(): void {
+  const doc = new Y.Doc();
+  seedFromVlx(doc, starterVlxPayload(), 'Untitled project');
+  const workspace = readDocToWorkspace(doc);
+  doc.destroy();
+  useSimulatorStore.getState().loadProjectState({
+    boards: workspace.boards,
+    fileGroups: {},
+    folderGroups: {},
+    components: workspace.components as never[],
+    wires: workspace.wires,
+    activeBoardId: workspace.activeBoardId,
+  });
+  const groupId = workspace.boards[0]?.activeFileGroupId ?? Object.keys(workspace.fileGroups)[0] ?? '';
+  const firstFile = workspace.fileGroups[groupId]?.[0]?.id ?? null;
+  useEditorStore.getState().hydrateCollabFiles(workspace.fileGroups, {}, groupId, firstFile);
+}
+
 export const CollabProjectPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const localize = useLocalizedHref();
-  const navigate = useLocalizedNavigate();
   const [error, setError] = useState('');
-  const [name, setName] = useState('');
+  const [ready, setReady] = useState(false);
+  const setProject = useCollabStore((s) => s.setProject);
+  const setStatus = useCollabStore((s) => s.setStatus);
+  const setProjectName = useCollabStore((s) => s.setProjectName);
+  const setSchemaVersion = useCollabStore((s) => s.setSchemaVersion);
 
   useEffect(() => {
     if (!id) return;
-    getProject(id)
-      .then((project) => setName(project.name))
-      .catch(() => setError('Project not found or unavailable.'));
-  }, [id]);
+    let cancelled = false;
+    let session: CollabSession | null = null;
+    let statusHandler: ((event: { status: 'connected' | 'disconnected' | 'connecting' }) => void) | null =
+      null;
+    let syncHandler: ((synced: boolean) => void) | null = null;
+    let beforeUnload: ((event: BeforeUnloadEvent) => void) | null = null;
+
+    (async () => {
+      try {
+        const status = await getCollabStatus();
+        if (!status.enabled) {
+          setError('Collaboration is disabled on this server.');
+          return;
+        }
+        const project = await getProject(id);
+        if (cancelled) return;
+        setProjectName(project.name);
+        const sessionResult = await connectCollabSession(id, getDisplayName() ?? 'Guest');
+        if (cancelled) {
+          destroyCollabSession(sessionResult);
+          return;
+        }
+        session = sessionResult;
+        setProject(
+          id,
+          project.name,
+          session.doc,
+          session.provider,
+          session.awareness,
+        );
+        setStatus('live');
+
+        statusHandler = (event) => {
+          if (event.status === 'connected') setStatus('live');
+          else if (event.status === 'connecting') setStatus('reconnecting');
+          else setStatus('reconnecting');
+        };
+        syncHandler = (synced) => {
+          if (!synced) setStatus('reconnecting');
+        };
+        session.provider.on('status', statusHandler);
+        session.provider.on('sync', syncHandler);
+        beforeUnload = (event: BeforeUnloadEvent) => {
+          if (!session?.provider.wsconnected) {
+            // Let the browser warn before dropping in-memory offline edits.
+            event.preventDefault();
+            event.returnValue = '';
+          }
+        };
+        window.addEventListener('beforeunload', beforeUnload);
+
+        const workspace = readDocToWorkspace(session.doc);
+        if (workspace.schemaVersion > COLLAB_SCHEMA_VERSION) {
+          setError('This project was created by a newer Velxio.');
+          return;
+        }
+        setSchemaVersion(workspace.schemaVersion);
+        useSimulatorStore.getState().loadProjectState({
+          boards: workspace.boards,
+          fileGroups: {},
+          folderGroups: {},
+          components: workspace.components as never[],
+          wires: workspace.wires,
+          activeBoardId: workspace.activeBoardId,
+        });
+        const groupId =
+          workspace.boards.find((b) => b.id === workspace.activeBoardId)?.activeFileGroupId ??
+          Object.keys(workspace.fileGroups)[0] ??
+          '';
+        const firstFile = workspace.fileGroups[groupId]?.[0]?.id ?? null;
+        useEditorStore
+          .getState()
+          .hydrateCollabFiles(workspace.fileGroups, workspace.folderGroups, groupId, firstFile);
+        useCollabStore.getState().setProjectName(workspace.name);
+
+        installCollabFileWriter((writerGroup, fileId, content) => {
+          const file = useEditorStore.getState().fileGroups[writerGroup]?.find((f) => f.id === fileId);
+          if (!file || !session) return;
+          const text = ensureCollabFile(session.doc, file, writerGroup);
+          if (text.toString() !== content) {
+            session.doc.transact(() => {
+              text.delete(0, text.length);
+              text.insert(0, content);
+            }, 'velxio-store');
+          }
+        });
+
+        if (!cancelled) setReady(true);
+      } catch (err) {
+        if (cancelled) return;
+        const message =
+          (err as { response?: { status?: number } })?.response?.status === 404
+            ? 'Project not found or it was deleted.'
+            : (err as Error)?.message || 'Could not join the project.';
+        setError(message);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      installCollabFileWriter(null);
+      if (beforeUnload) window.removeEventListener('beforeunload', beforeUnload);
+      if (session) {
+        if (statusHandler) session.provider.off('status', statusHandler);
+        if (syncHandler) session.provider.off('sync', syncHandler);
+        destroyCollabSession(session);
+      }
+      useCollabStore.getState().reset();
+      resetWorkspaceToStarter();
+    };
+  }, [
+    id,
+    setError,
+    setProject,
+    setProjectName,
+    setSchemaVersion,
+    setStatus,
+  ]);
 
   if (error) {
     return (
@@ -27,10 +176,14 @@ export const CollabProjectPage: React.FC = () => {
     );
   }
 
-  return (
-    <div style={{ maxWidth: 640, margin: '80px auto', padding: 24 }}>
-      <p>Joining project{name ? ` “${name}”` : ''}…</p>
-      <button onClick={() => navigate('/projects')}>Back to projects</button>
-    </div>
-  );
+  if (!ready) {
+    return (
+      <div style={{ maxWidth: 640, margin: '80px auto', padding: 24 }}>
+        <p>Joining project…</p>
+        <Link to={localize('/projects')}>Back to projects</Link>
+      </div>
+    );
+  }
+
+  return <EditorPage />;
 };
