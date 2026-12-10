@@ -86,7 +86,7 @@ Velxio is a **fully local, multi-board emulator and electronics simulator** that
                                        qemu-system-aarch64 (Pi)
 ```
 
-The backend is **stateless** by design — no database, no auth, no per-user files. Compilation results are returned over HTTP and discarded; QEMU instances live only as long as the WebSocket session.
+The backend is **stateless by default** — no auth, no per-user files. Compilation results are returned over HTTP and discarded; QEMU instances live only as long as the WebSocket session. The optional OSS collaboration feature adds a shared project catalog and Yjs room store under `DATA_DIR/collab`; it is disabled automatically when the pro overlay is present.
 
 > **Production overlay (velxio-prod):** accounts, public profiles, persistent project URLs, the admin panel, analytics, and Pro features (custom-chip cloud build, premium components, AI assistant) live in a private repo and are layered onto the Docker image at deploy time. The OSS image you build from this repo is the same shell minus those routes. See [README.md](../README.md) §License.
 
@@ -299,7 +299,7 @@ User-defined chips compile from C to WebAssembly via `backend/app/api/routes/com
 
 ## Persistence
 
-OSS Velxio has **no server-side state**. Projects are saved as `.vlx` files — a single JSON snapshot of:
+OSS Velxio is **stateless by default**. Projects can be saved as `.vlx` files — a single JSON snapshot of:
 
 - All boards (kind, position, board options, file groups)
 - All components (type, position, properties, rotation)
@@ -311,6 +311,11 @@ OSS Velxio has **no server-side state**. Projects are saved as `.vlx` files — 
 `frontend/src/utils/vlxFile.ts` handles export and import. The format is versioned for forward compatibility.
 
 The Save button is registered through `frontend/src/lib/proSaveAction.ts` — OSS default is "download `.vlx`"; the velxio-prod overlay replaces it with a "Save to your account" modal.
+
+Self-hosted OSS web builds can also enable the optional collaboration catalog
+(`VELXIO_COLLAB=1`, the default): `/api/collab/projects` + a `pycrdt-websocket`
+room per project, persisted in `DATA_DIR/collab`. The frontend routes are
+`/projects` and `/projects/:id`; pro and desktop builds do not register them.
 
 ---
 

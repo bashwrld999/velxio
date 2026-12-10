@@ -196,8 +196,9 @@ Wire positions auto-update when components move via `updateWirePositions()`.
 
 ## Key File Locations
 
-### Backend (OSS — stateless)
+### Backend (OSS — stateless by default; optional collaboration store)
 - [backend/app/main.py](backend/app/main.py) - FastAPI app entry point, CORS, lifespan hooks
+- [backend/app/collab/](backend/app/collab) - Optional shared project catalog (`/api/collab/projects`) and `pycrdt-websocket` rooms, persisted in `DATA_DIR/collab`. Disabled automatically when `app.pro` is present.
 - [backend/app/api/routes/compile.py](backend/app/api/routes/compile.py) - Compilation endpoints (multi-file, sync + async)
 - [backend/app/api/routes/compile_chip.py](backend/app/api/routes/compile_chip.py) - Custom-chip WASM compile
 - [backend/app/api/routes/libraries.py](backend/app/api/routes/libraries.py) - arduino-cli library search/install proxy

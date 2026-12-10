@@ -52,7 +52,10 @@ logger = logging.getLogger(__name__)
 
 _collab_server = None
 _collab_data_dir = None
-if _collab_imports_ok and collab_metadata is not None:
+# The pro overlay owns its own projects. Never expose the OSS shared catalog
+# there, even if the environment variables are left enabled.
+_overlay_present = importlib.util.find_spec("app.pro") is not None
+if _collab_imports_ok and collab_metadata is not None and not _overlay_present:
     _collab_data_dir = (
         Path(settings.COLLAB_DATA_DIR)
         if settings.COLLAB_DATA_DIR
@@ -64,9 +67,6 @@ if _collab_imports_ok and collab_metadata is not None:
     except Exception:  # pragma: no cover - filesystem failure
         logger.exception("Could not initialise the collaboration catalog")
 
-# The pro overlay owns its own projects. Never expose the OSS shared catalog
-# there, even if the environment variables are left enabled.
-_overlay_present = importlib.util.find_spec("app.pro") is not None
 if (
     _collab_imports_ok
     and not _overlay_present

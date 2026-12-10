@@ -380,6 +380,32 @@ arduino-cli core install ATTinyCore:avr
 
 ---
 
+## Collaboration (OSS, self-hosted)
+
+A self-hosted OSS web build can act as a small shared workspace for a team or
+classroom. It is intended for a trusted network or VPN, not the public
+internet: there is **no authentication**, and anyone who can reach the server
+can view, edit, rename or delete every project.
+
+- The `/projects` page lists every project on the server.
+- Projects save automatically on the server; there is no Save button to forget.
+- Several people can open the same project at once. Code edits merge
+  character-by-character with remote cursors; circuit changes appear live.
+- A display name (stored in the browser) is the only identity.
+- The Save button downloads a portable `.vlx` export.
+
+Operational notes:
+
+- Keep a single `uvicorn` worker. Rooms are in memory; multiple workers would
+  split clients into separate live sessions.
+- Data lives in `$DATA_DIR/collab` (default `backend/data/collab` locally):
+  `projects.db` and `ystore.db`. Back up that directory.
+- Disable with `VELXIO_COLLAB=0` on the backend; rebuild the frontend with
+  `VITE_COLLAB=false` to hide the UI. Pro and desktop builds do not expose
+  these routes.
+- `docker/nginx.conf` raises `client_max_body_size` to 64 MB for the initial
+  Yjs snapshot and proxies `/api/collab/ws/` as a WebSocket.
+
 ## Documentation
 
 The user documentation lives at **[velxio.dev/docs](https://velxio.dev/docs/)** — getting started, every board and part, the circuit editor, programming in Arduino / MicroPython / ESP-IDF, WiFi and IoT, instruments, custom chips and the AI assistant, in 9 languages. Its source is the public [velxio/velxio_docs](https://github.com/velxio/velxio_docs) repository; corrections and new pages are welcome there.

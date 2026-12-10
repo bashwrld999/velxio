@@ -43,8 +43,13 @@ export async function connectCollabSession(
       window.clearTimeout(timer);
       provider.off('sync', onSync);
       provider.off('connection-error', onError);
-      if (err) reject(err);
-      else resolve();
+      if (err) {
+        provider.destroy();
+        doc.destroy();
+        reject(err);
+      } else {
+        resolve();
+      }
     };
     const onSync = (synced: boolean) => {
       if (synced) finish();
