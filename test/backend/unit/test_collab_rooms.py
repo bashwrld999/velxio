@@ -62,6 +62,25 @@ class _HangingChannel(_FakeChannel):
         raise AssertionError("unreachable")
 
 
+class _ClosableChannel(_FakeChannel):
+    """A connected channel that stops reading once ``close()`` is called."""
+
+    def __init__(self):
+        super().__init__([])
+        self.closed = False
+        self._closed = asyncio.Event()
+
+    async def recv(self) -> bytes:
+        if self._messages:
+            return self._messages.pop(0)
+        await self._closed.wait()
+        raise StopAsyncIteration
+
+    async def close(self) -> None:
+        self.closed = True
+        self._closed.set()
+
+
 def _decoded_awareness(message: bytes) -> tuple[int, str | None]:
     decoder = Decoder(read_message(message[1:]))
     assert decoder.read_var_uint() == 1
@@ -222,3 +241,20 @@ async def test_disconnect_retracts_the_state_for_other_clients(tmp_path):
             await observer_task
         except (asyncio.CancelledError, Exception):
             pass
+
+
+@pytest.mark.asyncio
+async def test_delete_closes_connected_channels(tmp_path):
+    pid = _make_project(tmp_path)
+    async with CollabServer(make_store_factory(tmp_path)) as server:
+        room = await server.get_room(f"/{pid}")
+        channel = _ClosableChannel()
+        serve_task = asyncio.create_task(room.serve(channel))
+        await asyncio.sleep(0.05)
+        assert serve_task.done() is False
+
+        await server.close_room(pid)
+        await asyncio.wait_for(serve_task, timeout=2)
+
+        assert channel.closed is True
+        assert pid not in server.rooms

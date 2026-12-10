@@ -116,7 +116,9 @@ async def delete_project(project_id: str):
     meta = await run_in_threadpool(metadata.get_project_meta, project_id)
     if meta is None:
         raise HTTPException(status_code=404, detail="Project not found.")
-    await runtime.close_room(project_id)
+    # Drop the catalog entry first so an automatic reconnect cannot recreate
+    # the room between closing the sockets and deleting the state.
     await run_in_threadpool(metadata.delete_project_meta, project_id)
+    await runtime.close_room(project_id)
     await run_in_threadpool(metadata.delete_project_state, project_id)
     return Response(status_code=204)

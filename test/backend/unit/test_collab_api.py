@@ -23,6 +23,7 @@ class FakeRuntime(NullCollabRuntime):
     def __init__(self):
         super().__init__(enabled=True)
         self.closed: list[str] = []
+        self.meta_still_there_when_closed: list[bool] = []
         self.renamed: list[tuple[str, str]] = []
 
     def online_count(self, project_id):
@@ -30,6 +31,9 @@ class FakeRuntime(NullCollabRuntime):
 
     async def close_room(self, project_id):
         self.closed.append(project_id)
+        self.meta_still_there_when_closed.append(
+            metadata.get_project_meta(project_id) is not None
+        )
 
     async def rename_live(self, project_id, name):
         self.renamed.append((project_id, name))
@@ -51,7 +55,8 @@ def _client(tmp_path, runtime=None) -> TestClient:
 
 
 def test_create_list_get_rename_delete(tmp_path):
-    c = _client(tmp_path)
+    runtime = FakeRuntime()
+    c = _client(tmp_path, runtime)
     r = c.post("/api/collab/projects", json={"name": "  Demo  ", "initial_state": _state()})
     assert r.status_code == 201
     p = r.json()
@@ -67,6 +72,10 @@ def test_create_list_get_rename_delete(tmp_path):
 
     assert c.delete(f"/api/collab/projects/{p['id']}").status_code == 204
     assert c.get(f"/api/collab/projects/{p['id']}").status_code == 404
+    # The catalog entry is gone before the live room is closed, so a client
+    # reconnecting in that window is rejected instead of recreating the room.
+    assert runtime.closed == [p["id"]]
+    assert runtime.meta_still_there_when_closed == [False]
 
 
 def test_name_is_normalised_and_bad_state_is_rejected(tmp_path):

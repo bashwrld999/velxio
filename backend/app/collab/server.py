@@ -11,6 +11,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from inspect import isawaitable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -87,6 +88,21 @@ class _TrackedChannel:
         message = await self._channel.recv()
         self._track(message)
         return message
+
+    async def close(self) -> None:
+        close = getattr(self._channel, "close", None)
+        if callable(close):
+            result = close()
+            if isawaitable(result):
+                await result
+            return
+        # pycrdt's ASGI channel exposes the ASGI send callable; its Channel
+        # protocol has no close(), so send the websocket close frame directly.
+        asgi_send = getattr(self._channel, "_send", None)
+        if asgi_send is not None:
+            await asgi_send(
+                {"type": "websocket.close", "code": 4004, "reason": "Project deleted"}
+            )
 
     def __aiter__(self) -> "_TrackedChannel":
         return self
@@ -226,7 +242,23 @@ class CollabServer(WebsocketServer):
             await self._flush_and_stop(room)
 
     async def close_room(self, project_id: str) -> None:
-        await self.evict_room(project_id)
+        """Close a deleted project for every connected client.
+
+        Stopping a room does not touch its sockets, so without this the other
+        tabs keep a live-looking session and never learn the project is gone.
+        """
+        async with self._lock:
+            room = self.rooms.pop(project_id, None)
+            if room is None:
+                return
+            for channel in list(room.clients):
+                try:
+                    await channel.close()
+                except Exception:
+                    logger.debug(
+                        "could not close a channel of %s", project_id, exc_info=True
+                    )
+            await self._flush_and_stop(room)
 
     async def rename_live(self, project_id: str, name: str) -> None:
         async with self._lock:
