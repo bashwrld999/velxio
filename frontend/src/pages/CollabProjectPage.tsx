@@ -114,6 +114,8 @@ export const CollabProjectPage: React.FC = () => {
 
         const workspace = readDocToWorkspace(session.doc);
         if (workspace.schemaVersion > COLLAB_SCHEMA_VERSION) {
+          destroyCollabSession(session);
+          session = null;
           setError('This project was created by a newer Velxio.');
           return;
         }
@@ -158,6 +160,10 @@ export const CollabProjectPage: React.FC = () => {
         if (!cancelled) setReady(true);
       } catch (err) {
         if (cancelled) return;
+        if (session) {
+          destroyCollabSession(session);
+          session = null;
+        }
         const message =
           (err as { response?: { status?: number } })?.response?.status === 404
             ? 'Project not found or it was deleted.'

@@ -118,6 +118,9 @@ export function applyCircuitSnapshot(doc: Y.Doc, previous: CircuitSnapshot): voi
   const currentBoardIds = new Set(boardMap.keys());
   const currentComponentIds = new Set(componentMap.keys());
   const currentWireIds = new Set(wireMap.keys());
+  const previousBoards = new Map(previous.boards.map((b) => [b.id, b]));
+  const previousComponents = new Map(previous.components.map((c) => [c.id, c]));
+  const previousWires = new Map(previous.wires.map((w) => [w.id, w]));
   let changed = false;
 
   for (const [id, raw] of boardMap.entries()) {
@@ -128,6 +131,7 @@ export function applyCircuitSnapshot(doc: Y.Doc, previous: CircuitSnapshot): voi
       x: number;
       y: number;
     };
+    const before = previousBoards.get(id);
     const exists = useSimulatorStore.getState().boards.some((b) => b.id === id);
     if (!exists) {
       store.addBoard(board.boardKind as BoardKind, board.x ?? 50, board.y ?? 50, id, {
@@ -135,6 +139,13 @@ export function applyCircuitSnapshot(doc: Y.Doc, previous: CircuitSnapshot): voi
       });
       changed = true;
     }
+    const layoutChanged =
+      !before ||
+      JSON.stringify(serialiseBoard(before)) !== JSON.stringify(layout);
+    const assetsChanged =
+      !before ||
+      JSON.stringify(serialiseBoardAssets(before)) !== JSON.stringify(assets);
+    if (!layoutChanged && !assetsChanged) continue;
     const patch: Partial<BoardInstance> = {};
     const fields = [
       'name',
@@ -155,6 +166,7 @@ export function applyCircuitSnapshot(doc: Y.Doc, previous: CircuitSnapshot): voi
       if (board[key] !== undefined) (patch as Record<string, unknown>)[key] = board[key];
     }
     store.updateBoard(id, patch);
+    changed = true;
   }
   for (const board of previous.boards) {
     if (!currentBoardIds.has(board.id)) {
@@ -166,6 +178,7 @@ export function applyCircuitSnapshot(doc: Y.Doc, previous: CircuitSnapshot): voi
   for (const [id, raw] of componentMap.entries()) {
     const meta = parseJson<Record<string, unknown>>(raw, {});
     const properties = parseJson<Record<string, unknown>>(propsMap.get(id), {});
+    const before = previousComponents.get(id);
     const exists = useSimulatorStore.getState().components.some((c) => c.id === id);
     if (!exists) {
       store.addComponent({
@@ -176,13 +189,28 @@ export function applyCircuitSnapshot(doc: Y.Doc, previous: CircuitSnapshot): voi
         properties,
       } as never);
       changed = true;
-    } else {
+      continue;
+    }
+    const metaChanged =
+      !before ||
+      before.metadataId !== String(meta.metadataId ?? '') ||
+      before.x !== Number(meta.x ?? 0) ||
+      before.y !== Number(meta.y ?? 0);
+    const previousAuthored = before
+      ? sanitiseComponentProperties(before.properties, livePropertyKeys(id))
+      : null;
+    const propsChanged = !previousAuthored || JSON.stringify(previousAuthored) !== JSON.stringify(properties);
+    if (metaChanged) {
       store.updateComponent(id, {
         metadataId: String(meta.metadataId ?? ''),
         x: Number(meta.x ?? 0),
         y: Number(meta.y ?? 0),
       });
+      changed = true;
+    }
+    if (propsChanged) {
       store.applyRemoteComponentProps(id, properties);
+      changed = true;
     }
   }
   for (const component of previous.components) {
@@ -195,6 +223,8 @@ export function applyCircuitSnapshot(doc: Y.Doc, previous: CircuitSnapshot): voi
   for (const [id, raw] of wireMap.entries()) {
     const wire = parseJson<Wire | null>(raw, null);
     if (!wire) continue;
+    const before = previousWires.get(id);
+    if (before && JSON.stringify(before) === JSON.stringify(wire)) continue;
     const exists = useSimulatorStore.getState().wires.some((w) => w.id === id);
     if (!exists) {
       const ids = new Set([
