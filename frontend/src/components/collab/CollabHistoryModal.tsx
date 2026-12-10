@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   createSnapshot,
   listSnapshots,
@@ -42,6 +43,14 @@ export const CollabHistoryModal: React.FC<Props> = ({ projectId, onClose }) => {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   const checkpoint = async () => {
     setBusy(true);
     try {
@@ -76,11 +85,12 @@ export const CollabHistoryModal: React.FC<Props> = ({ projectId, onClose }) => {
     }
   };
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Project history"
+      onClick={onClose}
       style={{
         position: 'fixed',
         inset: 0,
@@ -89,9 +99,12 @@ export const CollabHistoryModal: React.FC<Props> = ({ projectId, onClose }) => {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        padding: 16,
+        boxSizing: 'border-box',
       }}
     >
       <div
+        onClick={(event) => event.stopPropagation()}
         style={{
           background: 'var(--wb-3)',
           padding: 20,
@@ -148,6 +161,7 @@ export const CollabHistoryModal: React.FC<Props> = ({ projectId, onClose }) => {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 };
