@@ -14,6 +14,7 @@ import {
   renameProject,
   type CollabProjectSummary,
 } from '../services/collabService';
+import './ProjectsPage.css';
 
 function relativeTime(seconds: number): string {
   const delta = Math.max(0, Date.now() / 1000 - seconds);
@@ -41,7 +42,25 @@ export const ProjectsPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [newOpen, setNewOpen] = useState(false);
   const [newName, setNewName] = useState('Untitled project');
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!menuFor) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest('.project-menu-wrap')) setMenuFor(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuFor(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [menuFor]);
 
   const refresh = useCallback(async () => {
     try {
@@ -165,28 +184,41 @@ export const ProjectsPage: React.FC = () => {
 
   if (disabled) {
     return (
-      <div style={{ maxWidth: 720, margin: '80px auto', padding: 24 }}>
-        <h1>Projects</h1>
-        <p>Collaboration is disabled on this server.</p>
-        <Link to={localize('/editor')}>Open the editor</Link>
+      <div className="projects-page">
+        <h1 className="projects-title">Projects</h1>
+        <p className="projects-subtitle">Collaboration is disabled on this server.</p>
+        <p style={{ marginTop: 18 }}>
+          <Link className="btn btn-primary" to={localize('/editor')}>
+            Open the editor
+          </Link>
+        </p>
       </div>
     );
   }
 
   return (
-    <div style={{ maxWidth: 980, margin: '40px auto', padding: '0 24px 64px' }}>
-      <div style={{ display: 'flex', alignItems: 'end', justifyContent: 'space-between', gap: 16 }}>
+    <div className="projects-page">
+      <header className="projects-header">
         <div>
-          <h1 style={{ margin: 0 }}>Projects</h1>
-          <p style={{ color: 'var(--wb-11)', margin: '8px 0 0' }}>
-            Anyone who can open this server can view, edit and delete these projects.
+          <h1 className="projects-title">Projects</h1>
+          <p className="projects-subtitle">
+            Shared on this server. Anyone who can open it can view, edit,
+            duplicate or delete these projects.
           </p>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
-          <button disabled={busy} onClick={() => setNewOpen(true)}>
+        <div className="projects-header-actions">
+          <button
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={() => setNewOpen(true)}
+          >
             New project
           </button>
-          <button disabled={busy} onClick={() => importRef.current?.click()}>
+          <button
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={() => importRef.current?.click()}
+          >
             Import .vlx
           </button>
           <input
@@ -200,86 +232,143 @@ export const ProjectsPage: React.FC = () => {
             }}
           />
         </div>
-      </div>
+      </header>
 
-      {error && <p style={{ color: '#f44747', marginTop: 16 }}>{error}</p>}
+      {error && <p className="projects-error">{error}</p>}
+
       {loading ? (
-        <p style={{ marginTop: 32 }}>Loading projects…</p>
+        <p className="projects-loading">Loading projects…</p>
       ) : projects.length === 0 ? (
-        <div style={{ marginTop: 48, textAlign: 'center', color: 'var(--wb-11)' }}>
-          <p>No projects yet.</p>
-          <button onClick={() => setNewOpen(true)}>Create the first one</button>
+        <div className="projects-empty">
+          <h2>No shared projects yet</h2>
+          <p>Create one, or import a .vlx file to get started.</p>
+          <button
+            className="btn btn-primary"
+            onClick={() => setNewOpen(true)}
+          >
+            Create the first project
+          </button>
         </div>
       ) : (
-        <div style={{ marginTop: 28, display: 'grid', gap: 10 }}>
+        <div className="projects-grid">
           {projects.map((project) => (
-            <div
-              key={project.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 16,
-                padding: '14px 16px',
-                border: '1px solid var(--wb-7)',
-                borderRadius: 8,
-                background: 'var(--wb-3)',
-              }}
-            >
-              <div style={{ flex: 1, minWidth: 0 }}>
+            <article key={project.id} className="project-card">
+              <div className="project-card-head">
                 <Link
+                  className="project-card-title"
                   to={localize(`/projects/${project.id}`)}
-                  style={{ fontWeight: 600, color: 'inherit', textDecoration: 'none' }}
+                  title={project.name}
                 >
                   {project.name}
                 </Link>
-                <div style={{ fontSize: 12, color: 'var(--wb-11)', marginTop: 4 }}>
-                  {project.online > 0 ? `${project.online} online · ` : ''}
-                  edited {relativeTime(project.last_activity)}
+              </div>
+
+              <div className="project-card-meta">
+                {project.online > 0 && (
+                  <span className="online-pill">
+                    <span className="online-dot" />
+                    {project.online} online
+                  </span>
+                )}
+                <span>Edited {relativeTime(project.last_activity)}</span>
+              </div>
+
+              <div className="project-card-actions">
+                <Link
+                  className="btn btn-primary"
+                  to={localize(`/projects/${project.id}`)}
+                >
+                  Open
+                </Link>
+                <div className="project-menu-wrap">
+                  <button
+                    className="btn btn-icon"
+                    aria-label={`Actions for ${project.name}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menuFor === project.id}
+                    onClick={() =>
+                      setMenuFor(menuFor === project.id ? null : project.id)
+                    }
+                  >
+                    ⋯
+                  </button>
+                  {menuFor === project.id && (
+                    <div className="project-menu" role="menu">
+                      <button
+                        role="menuitem"
+                        disabled={busy}
+                        onClick={() => {
+                          setMenuFor(null);
+                          void handleDuplicate(project);
+                        }}
+                      >
+                        Duplicate
+                      </button>
+                      <button
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuFor(null);
+                          void handleRename(project);
+                        }}
+                      >
+                        Rename
+                      </button>
+                      <button
+                        role="menuitem"
+                        className="is-danger"
+                        onClick={() => {
+                          setMenuFor(null);
+                          void handleDelete(project);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
-              <button
-                disabled={busy}
-                onClick={() => void handleDuplicate(project)}
-              >
-                Duplicate
-              </button>
-              <button onClick={() => void handleRename(project)}>Rename</button>
-              <button onClick={() => void handleDelete(project)}>Delete</button>
-              <Link to={localize(`/projects/${project.id}`)}>Open</Link>
-            </div>
+            </article>
           ))}
         </div>
       )}
 
       {newOpen && (
         <div
+          className="projects-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 2000,
-          }}
+          aria-label="New project"
+          onClick={() => setNewOpen(false)}
         >
-          <div style={{ background: 'var(--wb-3)', padding: 24, borderRadius: 10, width: 360 }}>
-            <h2 style={{ marginTop: 0 }}>New project</h2>
+          <form
+            className="projects-modal"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void handleCreate();
+            }}
+          >
+            <h2>New project</h2>
+            <p>Give the shared project a name. You can rename it later.</p>
             <input
               autoFocus
               value={newName}
+              maxLength={80}
               onChange={(e) => setNewName(e.target.value)}
-              style={{ width: '100%', boxSizing: 'border-box', padding: 8 }}
             />
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 18 }}>
-              <button onClick={() => setNewOpen(false)}>Cancel</button>
-              <button disabled={busy} onClick={() => void handleCreate()}>
+            <div className="projects-modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setNewOpen(false)}
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>
                 Create
               </button>
             </div>
-          </div>
+          </form>
         </div>
       )}
     </div>
