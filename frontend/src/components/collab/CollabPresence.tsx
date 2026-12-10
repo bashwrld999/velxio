@@ -11,6 +11,22 @@ interface User {
   color: string;
 }
 
+/** Filter out our own state and the server/empty awareness entries. */
+export function presenceUsers(
+  states: Map<number, { user?: { name?: unknown; color?: unknown } }>,
+  selfId: number,
+): User[] {
+  const next: User[] = [];
+  states.forEach((state, clientId) => {
+    if (clientId === selfId) return;
+    const name = state.user?.name;
+    if (typeof name !== 'string' || !name.trim()) return;
+    const color = typeof state.user?.color === 'string' ? state.user.color : '#0071e3';
+    next.push({ clientId, name: name.trim(), color });
+  });
+  return next;
+}
+
 export const CollabPresence: React.FC<Props> = ({ awareness }) => {
   const [users, setUsers] = useState<User[]>([]);
 
@@ -20,14 +36,7 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
       return;
     }
     const update = () => {
-      const next: User[] = [];
-      awareness.getStates().forEach((state, clientId) => {
-        if (clientId === awareness.clientID) return;
-        const name = typeof state.user?.name === 'string' ? state.user.name : 'Guest';
-        const color = typeof state.user?.color === 'string' ? state.user.color : '#0071e3';
-        next.push({ clientId, name, color });
-      });
-      setUsers(next);
+      setUsers(presenceUsers(awareness.getStates() as never, awareness.clientID));
     };
     update();
     awareness.on('change', update);
