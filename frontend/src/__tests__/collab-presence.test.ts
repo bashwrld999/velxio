@@ -9,12 +9,23 @@ describe('presenceUsers', () => {
       [3, { user: { name: 'Test' } }], // self
     ]);
     expect(presenceUsers(states as never, 3)).toEqual([
-      { clientId: 1, name: 'Dennis', color: 'red' },
+      { clientId: 1, name: 'Dennis', color: 'red', file: null },
     ]);
   });
 
   it('does not render an unnamed state as Guest', () => {
     const states = new Map([[1, { user: {} }], [2, {}]]);
     expect(presenceUsers(states as never, 99)).toEqual([]);
+  });
+
+  it('reports the file a remote user is viewing', () => {
+    const states = new Map([
+      [1, { user: { name: 'Dennis', color: 'red' }, file: { name: 'sketch.ino' } }],
+      [2, { user: { name: 'Test', color: 'blue' }, file: { name: '  ' } }],
+    ]);
+    expect(presenceUsers(states as never, 99)).toEqual([
+      { clientId: 1, name: 'Dennis', color: 'red', file: 'sketch.ino' },
+      { clientId: 2, name: 'Test', color: 'blue', file: null },
+    ]);
   });
 });

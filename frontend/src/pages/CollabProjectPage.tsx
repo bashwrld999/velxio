@@ -17,6 +17,7 @@ import {
 } from '../collab/seed';
 import { getDisplayName, setDisplayName } from '../collab/identity';
 import { CollabNameModal } from '../components/collab/CollabNameModal';
+import { CollabSyncNotice } from '../components/collab/CollabSyncNotice';
 import { installCollabFileWriter } from '../lib/collabFileWriter';
 import { startFileBridge } from '../collab/fileBridge';
 import { startCircuitBridge } from '../collab/circuitBridge';
@@ -63,6 +64,7 @@ export const CollabProjectPage: React.FC = () => {
     let hydrated = false;
     let stopFileBridge: (() => void) | null = null;
     let stopCircuitBridge: (() => void) | null = null;
+    let stopFilePresence: (() => void) | null = null;
     let circuitRaf = 0;
     let metaObserver: (() => void) | null = null;
     let statusHandler: ((event: { status: 'connected' | 'disconnected' | 'connecting' }) => void) | null =
@@ -159,6 +161,24 @@ export const CollabProjectPage: React.FC = () => {
         useCollabStore.getState().setProjectName(workspace.name);
         hydrated = true;
 
+        // Tell the other participants which file this tab is looking at.
+        // The key guard keeps typing from producing awareness traffic.
+        let publishedFileKey = '';
+        const publishActiveFile = () => {
+          const editor = useEditorStore.getState();
+          const file = editor.files.find((f) => f.id === editor.activeFileId) ?? null;
+          const key = file ? `${file.id}\u0000${file.name}` : '';
+          if (key === publishedFileKey) return;
+          publishedFileKey = key;
+          session?.awareness.setLocalStateField(
+            'file',
+            file ? { id: file.id, name: file.name } : null,
+          );
+        };
+        publishActiveFile();
+        const unsubscribeEditor = useEditorStore.subscribe(publishActiveFile);
+        stopFilePresence = unsubscribeEditor;
+
         installCollabFileWriter((writerGroup, fileId, content) => {
           const file = useEditorStore.getState().fileGroups[writerGroup]?.find((f) => f.id === fileId);
           if (!file || !session) return;
@@ -194,6 +214,7 @@ export const CollabProjectPage: React.FC = () => {
       cancelled = true;
       cancelAnimationFrame(circuitRaf);
       installCollabFileWriter(null);
+      stopFilePresence?.();
       stopCircuitBridge?.();
       stopFileBridge?.();
       if (beforeUnload) window.removeEventListener('beforeunload', beforeUnload);
@@ -253,5 +274,10 @@ export const CollabProjectPage: React.FC = () => {
     );
   }
 
-  return <EditorPage />;
+  return (
+    <>
+      <EditorPage />
+      <CollabSyncNotice />
+    </>
+  );
 };

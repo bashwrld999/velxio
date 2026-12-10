@@ -9,11 +9,18 @@ interface User {
   clientId: number;
   name: string;
   color: string;
+  file: string | null;
 }
 
 /** Filter out our own state and the server/empty awareness entries. */
 export function presenceUsers(
-  states: Map<number, { user?: { name?: unknown; color?: unknown } }>,
+  states: Map<
+    number,
+    {
+      user?: { name?: unknown; color?: unknown };
+      file?: { name?: unknown } | null;
+    }
+  >,
   selfId: number,
 ): User[] {
   const next: User[] = [];
@@ -22,7 +29,11 @@ export function presenceUsers(
     const name = state.user?.name;
     if (typeof name !== 'string' || !name.trim()) return;
     const color = typeof state.user?.color === 'string' ? state.user.color : '#0071e3';
-    next.push({ clientId, name: name.trim(), color });
+    const file =
+      typeof state.file?.name === 'string' && state.file.name.trim()
+        ? state.file.name
+        : null;
+    next.push({ clientId, name: name.trim(), color, file });
   });
   return next;
 }
@@ -52,7 +63,7 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
       {users.map((user) => (
         <span
           key={user.clientId}
-          title={user.name}
+          title={user.file ? `${user.name} · ${user.file}` : user.name}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -62,12 +73,25 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
             background: `${user.color}22`,
             border: `1px solid ${user.color}`,
             fontSize: 12,
+            maxWidth: 240,
           }}
         >
           <span
-            style={{ width: 7, height: 7, borderRadius: '50%', background: user.color }}
+            style={{ width: 7, height: 7, borderRadius: '50%', background: user.color, flexShrink: 0 }}
           />
           {user.name}
+          {user.file && (
+            <span
+              style={{
+                opacity: 0.75,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              · {user.file}
+            </span>
+          )}
         </span>
       ))}
     </span>
