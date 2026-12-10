@@ -4,20 +4,78 @@ Run from the repo root:
     python -m pytest test/backend/unit/test_collab_rooms.py -v
 """
 
+import asyncio
 import sys
 from pathlib import Path
 
 import pytest
-from pycrdt import Doc, Map, Text
+from pycrdt import (
+    Awareness,
+    Decoder,
+    Doc,
+    Map,
+    Text,
+    YMessageType,
+    create_awareness_message,
+    read_message,
+)
 
 sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "backend"))
 
 from app.collab import metadata  # noqa: E402
 from app.collab.server import (  # noqa: E402
     CollabServer,
+    _TrackedChannel,
     make_on_connect,
     make_store_factory,
 )
+
+
+class _FakeChannel:
+    def __init__(self, messages: list[bytes]):
+        self._messages = list(messages)
+        self.sent: list[bytes] = []
+        self.path = "/fake"
+
+    async def send(self, message: bytes) -> None:
+        self.sent.append(message)
+
+    async def recv(self) -> bytes:
+        if self._messages:
+            return self._messages.pop(0)
+        raise StopAsyncIteration
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await self.recv()
+
+
+class _HangingChannel(_FakeChannel):
+    """A channel that stays connected until its task is cancelled."""
+
+    async def recv(self) -> bytes:
+        if self._messages:
+            return self._messages.pop(0)
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+def _decoded_awareness(message: bytes) -> tuple[int, str | None]:
+    decoder = Decoder(read_message(message[1:]))
+    assert decoder.read_var_uint() == 1
+    client_id = decoder.read_var_uint()
+    decoder.read_var_uint()  # clock
+    return client_id, decoder.read_var_string()
+
+
+def _awareness_message(doc: Doc, state: dict) -> bytes:
+    awareness = Awareness(doc)
+    awareness.set_local_state(state)
+    return create_awareness_message(
+        awareness.encode_awareness_update(list(awareness.states))
+    )
 
 
 def _make_project(tmp_path, text: str = "hello") -> str:
@@ -113,3 +171,54 @@ def test_origin_gate_rejects_foreign_browsers(tmp_path):
         gate({"type": "websocket.connect"}, {"path": "/not-a-project", "headers": []})
         is True
     )
+
+
+@pytest.mark.asyncio
+async def test_tracked_channel_records_awareness_client_ids():
+    doc = Doc()
+    message = _awareness_message(doc, {"user": {"name": "Dennis"}})
+    tracked = _TrackedChannel(_FakeChannel([message]))
+    assert await tracked.recv() == message
+    assert tracked.client_ids == {doc.client_id}
+
+
+@pytest.mark.asyncio
+async def test_disconnect_drops_the_channel_awareness_state(tmp_path):
+    pid = _make_project(tmp_path)
+    async with CollabServer(make_store_factory(tmp_path)) as server:
+        room = await server.get_room(f"/{pid}")
+        doc = Doc()
+        message = _awareness_message(doc, {"user": {"name": "Dennis"}})
+        await room.serve(_FakeChannel([message]))
+        assert doc.client_id not in room.awareness.states
+
+
+@pytest.mark.asyncio
+async def test_disconnect_retracts_the_state_for_other_clients(tmp_path):
+    pid = _make_project(tmp_path)
+    async with CollabServer(make_store_factory(tmp_path)) as server:
+        room = await server.get_room(f"/{pid}")
+        observer = _HangingChannel([])
+        observer_task = asyncio.create_task(room.serve(observer))
+        await asyncio.sleep(0.05)
+
+        doc = Doc()
+        await room.serve(
+            _FakeChannel([_awareness_message(doc, {"user": {"name": "Dennis"}})])
+        )
+
+        retractions = [
+            message
+            for message in observer.sent
+            if message and message[0] == YMessageType.AWARENESS
+        ]
+        assert retractions, "observer did not receive the awareness retraction"
+        client_id, state = _decoded_awareness(retractions[-1])
+        assert client_id == doc.client_id
+        assert state == "null"
+
+        observer_task.cancel()
+        try:
+            await observer_task
+        except (asyncio.CancelledError, Exception):
+            pass

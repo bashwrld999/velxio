@@ -16,7 +16,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import anyio
-from pycrdt import Map, create_awareness_message
+from pycrdt import (
+    Decoder,
+    Map,
+    YMessageType,
+    create_awareness_message,
+    read_message,
+)
 from pycrdt.store import SQLiteYStore, YDocNotFound
 from pycrdt.websocket import WebsocketServer, YRoom
 
@@ -57,6 +63,51 @@ def make_store_factory(data_dir: Path | str) -> Callable[[str], SQLiteYStore]:
     return factory
 
 
+class _TrackedChannel:
+    """A channel proxy that remembers the awareness client ids it sent.
+
+    ``YRoom.serve`` removes a disconnected channel from ``clients`` but keeps
+    its awareness state until the ~30 s outdated timeout. A refreshed tab
+    therefore appears twice (old and new client ids) for everyone else. The
+    proxy lets the room drop that state as soon as the socket closes.
+    """
+
+    def __init__(self, channel: Any) -> None:
+        self._channel = channel
+        self.client_ids: set[int] = set()
+
+    @property
+    def path(self) -> str:
+        return self._channel.path
+
+    async def send(self, message: bytes) -> None:
+        await self._channel.send(message)
+
+    async def recv(self) -> bytes:
+        message = await self._channel.recv()
+        self._track(message)
+        return message
+
+    def __aiter__(self) -> "_TrackedChannel":
+        return self
+
+    async def __anext__(self) -> bytes:
+        return await self.recv()
+
+    def _track(self, message: bytes) -> None:
+        if not message or message[0] != YMessageType.AWARENESS:
+            return
+        try:
+            decoder = Decoder(read_message(message[1:]))
+            count = decoder.read_var_uint()
+            for _ in range(count):
+                self.client_ids.add(decoder.read_var_uint())
+                decoder.read_var_uint()  # clock
+                decoder.read_var_string()  # JSON state
+        except Exception:
+            logger.debug("could not parse awareness message", exc_info=True)
+
+
 class CollabRoom(YRoom):
     """A room that closes its ystore connection before shutting down."""
 
@@ -65,6 +116,31 @@ class CollabRoom(YRoom):
         self.project_id = project_id
         self.empty_since: float | None = None
         self.awareness_task: asyncio.Task | None = None
+
+    async def serve(self, channel: Any) -> None:
+        tracked = _TrackedChannel(channel)
+        try:
+            await super().serve(tracked)
+        finally:
+            await self._drop_awareness(tracked.client_ids)
+
+    async def _drop_awareness(self, client_ids: Any) -> None:
+        """Remove the awareness states owned by a closed channel.
+
+        Clients learn about the removal from the explicit null-state update we
+        broadcast here; the periodic snapshot alone cannot delete entries.
+        """
+        ids = [cid for cid in client_ids if cid in self.awareness.states]
+        if not ids:
+            return
+        self.awareness.remove_awareness_states(ids, "disconnect")
+        try:
+            message = create_awareness_message(self.awareness.encode_awareness_update(ids))
+            await self._send_server_awareness(message)
+        except Exception:
+            logger.debug(
+                "awareness removal broadcast failed for %s", self.project_id, exc_info=True
+            )
 
     async def stop(self) -> None:
         if self.awareness_task is not None:
@@ -200,6 +276,31 @@ class CollabServer(WebsocketServer):
             await asyncio.sleep(1)
             if not room.clients:
                 continue
+            # Safety net for a missed disconnect cleanup: any state that no
+            # connected channel owns is stale and must be retracted.
+            live: set[int] = set()
+            for client in list(room.clients):
+                live.update(getattr(client, "client_ids", ()))
+            stale = [
+                cid
+                for cid in room.awareness.states
+                if cid not in live and cid != room.awareness.client_id
+            ]
+            if stale:
+                room.awareness.remove_awareness_states(stale, "disconnect")
+                try:
+                    removal = create_awareness_message(
+                        room.awareness.encode_awareness_update(stale)
+                    )
+                    for client in list(room.clients):
+                        try:
+                            await client.send(removal)
+                        except Exception:
+                            pass
+                except Exception:
+                    logger.debug(
+                        "awareness cleanup failed for %s", room.project_id, exc_info=True
+                    )
             ids = list(room.awareness.states.keys())
             if not ids:
                 continue

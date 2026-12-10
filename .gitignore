@@ -106,6 +106,8 @@ third-party/*/.cache/
 .history/*
 .daveagent/*
 data/*
+# Local collaboration catalog + Yjs store (runtime state, never commit)
+/backend/data/
 .publicar/*
 .publicar_discord/*
 img/*
