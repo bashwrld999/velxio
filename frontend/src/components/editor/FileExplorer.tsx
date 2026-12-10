@@ -15,6 +15,7 @@ import { importProjectFile, PROJECT_FILE_ACCEPT } from '../../utils/importProjec
 import { retargetBoardWires } from '../../utils/wokwiZip';
 import { showMessageDialog, showConfirmDialog } from '../../store/useMessageDialogStore';
 import { registerEditorCommand } from '../../lib/editorCommands';
+import { useViewersByFile } from '../../collab/usePresence';
 import './FileExplorer.css';
 
 /** Neutral chip glyph for overlay-registered boards without a bespoke icon. */
@@ -467,6 +468,8 @@ const SAVE_STATUS_CLASS: Record<AutoSaveState['status'], string> = {
 
 export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewClick, autoSave, collab }) => {
   const { t } = useTranslation();
+  // Empty unless a shared session is active, so the solo editor is unchanged.
+  const viewersByFile = useViewersByFile();
   // Hidden <input type="file"> we trigger via ref when the user clicks
   // the Open project button.  Accepts both .vlx (Velxio native) and .zip
   // (Wokwi bundle); the dispatcher in utils/importProject.ts decides which
@@ -1163,6 +1166,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                     }
                     const file = row.file;
                     const isActiveFile = isActiveBoard && file.id === activeFileId;
+                    const fileViewers = viewersByFile.get(file.id) ?? [];
                     return (
                       <div
                         key={file.id}
@@ -1195,6 +1199,23 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                           />
                         ) : (
                           <span className="file-explorer-name">{fileBasename(file.name)}</span>
+                        )}
+
+                        {fileViewers.length > 0 && (
+                          <span
+                            className="file-explorer-viewers"
+                            title={fileViewers
+                              .map((viewer) => `${viewer.name}${viewer.typing ? ' (typing)' : ''}`)
+                              .join(', ')}
+                          >
+                            {fileViewers.slice(0, 3).map((viewer) => (
+                              <span
+                                key={viewer.clientId}
+                                className={`file-explorer-viewer${viewer.typing ? ' is-typing' : ''}`}
+                                style={{ background: viewer.color }}
+                              />
+                            ))}
+                          </span>
                         )}
 
                         {!collab && file.modified && (
@@ -1469,6 +1490,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                 <div className="fe-board-files">
                   {groupFiles.map((file) => {
                     const isActiveFile = isActiveGroup && file.id === activeFileId;
+                    const fileViewers = viewersByFile.get(file.id) ?? [];
                     return (
                       <div
                         key={file.id}
@@ -1480,6 +1502,22 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                           <FileIcon name={file.name} />
                         </span>
                         <span className="file-explorer-name">{file.name}</span>
+                        {fileViewers.length > 0 && (
+                          <span
+                            className="file-explorer-viewers"
+                            title={fileViewers
+                              .map((viewer) => `${viewer.name}${viewer.typing ? ' (typing)' : ''}`)
+                              .join(', ')}
+                          >
+                            {fileViewers.slice(0, 3).map((viewer) => (
+                              <span
+                                key={viewer.clientId}
+                                className={`file-explorer-viewer${viewer.typing ? ' is-typing' : ''}`}
+                                style={{ background: viewer.color }}
+                              />
+                            ))}
+                          </span>
+                        )}
                         {!collab && file.modified && (
                           <span className="file-explorer-dot" title={t('editor.fileExplorer.unsavedChanges')} />
                         )}

@@ -52,6 +52,7 @@ export class CollabTextBinding {
   private modelChangeDisposable: IDisposable;
   private modelDisposeDisposable: IDisposable;
   private cursorDisposable: IDisposable;
+  private typingTimer: number | null = null;
 
   constructor(options: CollabTextBindingOptions) {
     this.ytext = options.ytext;
@@ -186,7 +187,22 @@ export class CollabTextBinding {
         }
       }, this);
     });
+    this.markTyping();
   };
+
+  /** Broadcast a short-lived "typing" flag for the presence chips. */
+  private markTyping(): void {
+    if (this.disposed) return;
+    if (this.awareness.getLocalState()?.typing !== true) {
+      this.awareness.setLocalStateField('typing', true);
+    }
+    if (this.typingTimer !== null) window.clearTimeout(this.typingTimer);
+    this.typingTimer = window.setTimeout(() => {
+      this.typingTimer = null;
+      if (this.disposed) return;
+      this.awareness.setLocalStateField('typing', false);
+    }, 1500);
+  }
 
   private cursorHandler = (): void => {
     this.publishSelection();
@@ -265,8 +281,15 @@ export class CollabTextBinding {
   destroy = (): void => {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.typingTimer !== null) {
+      window.clearTimeout(this.typingTimer);
+      this.typingTimer = null;
+    }
     try {
       this.awareness.setLocalStateField('selection', null);
+      if (this.awareness.getLocalState()?.typing === true) {
+        this.awareness.setLocalStateField('typing', false);
+      }
     } catch {
       // provider already gone
     }

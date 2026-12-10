@@ -59,12 +59,21 @@ export const ProjectsPage: React.FC = () => {
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 10_000);
+    // Keep the shared catalog fresh for the other participant's changes,
+    // but stay quiet while the tab is hidden.
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 4000);
     const onFocus = () => void refresh();
+    const onVisibility = () => {
+      if (!document.hidden) void refresh();
+    };
     window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [refresh]);
 

@@ -1,45 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import type { Awareness } from 'y-protocols/awareness';
+import { presenceUsers, samePresence, type PresenceUser } from '../../collab/presence';
 
 interface Props {
   awareness: Awareness | null;
 }
 
-interface User {
-  clientId: number;
-  name: string;
-  color: string;
-  file: string | null;
-}
-
-/** Filter out our own state and the server/empty awareness entries. */
-export function presenceUsers(
-  states: Map<
-    number,
-    {
-      user?: { name?: unknown; color?: unknown };
-      file?: { name?: unknown } | null;
-    }
-  >,
-  selfId: number,
-): User[] {
-  const next: User[] = [];
-  states.forEach((state, clientId) => {
-    if (clientId === selfId) return;
-    const name = state.user?.name;
-    if (typeof name !== 'string' || !name.trim()) return;
-    const color = typeof state.user?.color === 'string' ? state.user.color : '#0071e3';
-    const file =
-      typeof state.file?.name === 'string' && state.file.name.trim()
-        ? state.file.name
-        : null;
-    next.push({ clientId, name: name.trim(), color, file });
-  });
-  return next;
-}
-
 export const CollabPresence: React.FC<Props> = ({ awareness }) => {
-  const [users, setUsers] = useState<User[]>([]);
+  const [users, setUsers] = useState<PresenceUser[]>([]);
 
   useEffect(() => {
     if (!awareness) {
@@ -47,7 +15,8 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
       return;
     }
     const update = () => {
-      setUsers(presenceUsers(awareness.getStates() as never, awareness.clientID));
+      const next = presenceUsers(awareness.getStates() as never, awareness.clientID);
+      setUsers((prev) => (samePresence(prev, next) ? prev : next));
     };
     update();
     awareness.on('change', update);
@@ -73,11 +42,17 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
             background: `${user.color}22`,
             border: `1px solid ${user.color}`,
             fontSize: 12,
-            maxWidth: 240,
+            maxWidth: 260,
           }}
         >
           <span
-            style={{ width: 7, height: 7, borderRadius: '50%', background: user.color, flexShrink: 0 }}
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: user.color,
+              flexShrink: 0,
+            }}
           />
           {user.name}
           {user.file && (
@@ -90,6 +65,11 @@ export const CollabPresence: React.FC<Props> = ({ awareness }) => {
               }}
             >
               · {user.file}
+            </span>
+          )}
+          {user.typing && (
+            <span style={{ opacity: 0.6, fontStyle: 'italic', flexShrink: 0 }}>
+              typing…
             </span>
           )}
         </span>

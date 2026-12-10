@@ -97,6 +97,7 @@ function fakeAwareness() {
   return {
     clientID: 2,
     getStates: () => new Map(),
+    getLocalState: () => ({}),
     setLocalStateField: () => undefined,
     on: () => undefined,
     off: () => undefined,
