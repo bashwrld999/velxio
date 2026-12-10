@@ -44,7 +44,6 @@ export class CollabTextBinding {
 
   private readonly monaco: Monaco;
   private locked = false;
-  private queue: Array<() => void> = [];
   private applyingRemote = false;
   private savedSelections = new Map<MonacoEditor.IStandaloneCodeEditor, RelativeSelection>();
   private decorations: string[] = [];
@@ -84,24 +83,15 @@ export class CollabTextBinding {
   }
 
   private mux(fn: () => void): void {
-    if (this.locked) {
-      this.queue.push(fn);
-      return;
-    }
+    // Reentrant edits are DROPPED, not queued: the inner event is the echo of
+    // the edit the outer callback just made. Queueing it would apply the same
+    // insert twice (and is exactly what lib0's createMutex avoids).
+    if (this.locked) return;
     this.locked = true;
     try {
       fn();
     } finally {
       this.locked = false;
-      while (this.queue.length) {
-        const next = this.queue.shift()!;
-        try {
-          next();
-        } catch (err) {
-          // eslint-disable-next-line no-console
-          console.warn('[collab] queued Monaco edit failed:', err);
-        }
-      }
     }
   }
 
