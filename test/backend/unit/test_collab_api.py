@@ -1,0 +1,106 @@
+"""Shared project catalog API.
+
+Run from the repo root:
+    python -m pytest test/backend/unit/test_collab_api.py -v
+"""
+
+import base64
+import sys
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pycrdt import Doc, Text
+
+sys.path.insert(0, str(Path(__file__).parent.parent.parent.parent / "backend"))
+
+from app.collab import metadata  # noqa: E402
+from app.collab.routes import router  # noqa: E402
+from app.collab.runtime import NullCollabRuntime, set_collab_runtime  # noqa: E402
+
+
+class FakeRuntime(NullCollabRuntime):
+    def __init__(self):
+        super().__init__(enabled=True)
+        self.closed: list[str] = []
+        self.renamed: list[tuple[str, str]] = []
+
+    def online_count(self, project_id):
+        return 2
+
+    async def close_room(self, project_id):
+        self.closed.append(project_id)
+
+    async def rename_live(self, project_id, name):
+        self.renamed.append((project_id, name))
+
+
+def _state(text: str = "hello") -> str:
+    doc = Doc()
+    doc.get("t", type=Text).insert(0, text)
+    return base64.b64encode(doc.get_update()).decode()
+
+
+def _client(tmp_path, runtime=None) -> TestClient:
+    metadata.configure_data_dir(tmp_path)
+    metadata.init_db()
+    set_collab_runtime(runtime or FakeRuntime())
+    app = FastAPI()
+    app.include_router(router, prefix="/api/collab")
+    return TestClient(app)
+
+
+def test_create_list_get_rename_delete(tmp_path):
+    c = _client(tmp_path)
+    r = c.post("/api/collab/projects", json={"name": "  Demo  ", "initial_state": _state()})
+    assert r.status_code == 201
+    p = r.json()
+    assert p["name"] == "Demo"
+    assert p["online"] == 2
+
+    listed = c.get("/api/collab/projects").json()
+    assert [x["id"] for x in listed] == [p["id"]]
+    assert c.get(f"/api/collab/projects/{p['id']}").json()["name"] == "Demo"
+
+    renamed = c.patch(f"/api/collab/projects/{p['id']}", json={"name": "Renamed"})
+    assert renamed.json()["name"] == "Renamed"
+
+    assert c.delete(f"/api/collab/projects/{p['id']}").status_code == 204
+    assert c.get(f"/api/collab/projects/{p['id']}").status_code == 404
+
+
+def test_name_is_normalised_and_bad_state_is_rejected(tmp_path):
+    c = _client(tmp_path)
+    r = c.post("/api/collab/projects", json={"name": "\x00  ", "initial_state": _state()})
+    assert r.json()["name"] == "Untitled project"
+    assert (
+        c.post("/api/collab/projects", json={"name": "x", "initial_state": "%%%"}).status_code
+        == 400
+    )
+    assert c.post("/api/collab/projects", json={"name": "x"}).status_code == 422
+
+
+def test_oversized_initial_state_is_rejected(tmp_path):
+    runtime = FakeRuntime()
+    runtime.max_initial_state_bytes = 4
+    c = _client(tmp_path, runtime)
+    assert (
+        c.post("/api/collab/projects", json={"name": "x", "initial_state": _state()}).status_code
+        == 400
+    )
+
+
+def test_disabled_runtime_returns_503_but_status_stays_200(tmp_path):
+    c = _client(tmp_path, NullCollabRuntime(enabled=False))
+    assert c.get("/api/collab/status").json()["enabled"] is False
+    assert c.get("/api/collab/projects").status_code == 503
+    assert (
+        c.post("/api/collab/projects", json={"name": "x", "initial_state": _state()}).status_code
+        == 503
+    )
+
+
+def test_last_activity_falls_back_to_created_at(tmp_path):
+    c = _client(tmp_path)
+    p = c.post("/api/collab/projects", json={"name": "x", "initial_state": _state()}).json()
+    assert p["last_activity"] == p["created_at"]

@@ -1,7 +1,9 @@
 import logging
+import os
 import sys
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s %(name)s: %(message)s')
 
@@ -19,7 +21,39 @@ from app.core.config import settings
 from app.core.hooks import run_lifespan_startup
 from app.core.hooks import health_detail, health_probe
 
+# OSS-only collaboration. Imported defensively: an old install upgraded
+# without `pip install -r requirements.txt` must still boot, just with the
+# feature disabled.
+try:
+    from app.collab import metadata as collab_metadata
+    from app.collab.routes import router as collab_router
+    from app.collab.runtime import NullCollabRuntime, set_collab_runtime
+
+    _collab_imports_ok = True
+except ImportError as exc:  # pragma: no cover - exercised by a missing-dep smoke
+    logger = logging.getLogger(__name__)
+    logger.warning("Collaboration disabled: %s", exc)
+    collab_metadata = None  # type: ignore[assignment]
+    collab_router = None  # type: ignore[assignment]
+    from app.collab.runtime import NullCollabRuntime, set_collab_runtime  # type: ignore
+
+    _collab_imports_ok = False
+
 logger = logging.getLogger(__name__)
+
+if _collab_imports_ok and collab_metadata is not None:
+    _collab_data_dir = (
+        Path(settings.COLLAB_DATA_DIR)
+        if settings.COLLAB_DATA_DIR
+        else Path(os.getenv("DATA_DIR", "data")) / "collab"
+    )
+    collab_metadata.configure_data_dir(_collab_data_dir)
+    try:
+        collab_metadata.init_db()
+    except Exception:  # pragma: no cover - filesystem failure
+        logger.exception("Could not initialise the collaboration catalog")
+
+set_collab_runtime(NullCollabRuntime())
 
 
 def _asyncio_exception_handler(loop: asyncio.AbstractEventLoop, context: dict) -> None:
@@ -108,6 +142,29 @@ app.include_router(intellisense.router, prefix="/api/intellisense", tags=["intel
 # but the route lives in OSS so self-hosters with a sidecar reach
 # get it too.
 app.include_router(flash.router, prefix="/api/flash", tags=["flash"])
+
+# OSS collaboration catalog. The room server is mounted further below when
+# the feature is enabled; the REST catalog is always available so the SPA can
+# show a useful "disabled" state instead of a 404.
+if _collab_imports_ok and collab_router is not None:
+    app.include_router(collab_router, prefix="/api/collab", tags=["collaboration"])
+else:
+    @app.get("/api/collab/status")
+    async def collab_disabled_status():
+        return {
+            "enabled": False,
+            "max_initial_state_bytes": settings.COLLAB_MAX_INITIAL_STATE_BYTES,
+        }
+
+    @app.api_route(
+        "/api/collab/{path:path}",
+        methods=["GET", "POST", "PATCH", "DELETE"],
+    )
+    async def collab_disabled(path: str):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Collaboration is disabled on this server."},
+        )
 
 # Auth / projects / admin / metrics routers used to be wired up here, gated
 # on the auth/DB stack being importable. Phase 2 of the OSS split moved

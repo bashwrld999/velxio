@@ -26,3 +26,7 @@ wasmtime>=20.0
 # SD image ships as a .zst on the velxio.dev licence endpoint to save
 # ~75% of network transfer.
 zstandard>=0.22.0
+# OSS collaboration: Yjs rooms in Python + SQLite persistence.
+pycrdt>=0.14,<0.15
+pycrdt-websocket>=0.16,<0.17
+pycrdt-store>=0.1.5,<0.2

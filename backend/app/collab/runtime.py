@@ -1,0 +1,51 @@
+"""The seam between the REST catalog and the live room server."""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from app.core.config import settings
+
+
+class CollaborationRuntime(Protocol):
+    enabled: bool
+    max_initial_state_bytes: int
+
+    def online_count(self, project_id: str) -> int: ...
+
+    async def close_room(self, project_id: str) -> None: ...
+
+    async def rename_live(self, project_id: str, name: str) -> None: ...
+
+
+class NullCollabRuntime:
+    """No room server (disabled, pro overlay, or missing dependencies)."""
+
+    def __init__(self, enabled: bool = False, max_initial_state_bytes: int | None = None):
+        self.enabled = enabled
+        self.max_initial_state_bytes = (
+            settings.COLLAB_MAX_INITIAL_STATE_BYTES
+            if max_initial_state_bytes is None
+            else max_initial_state_bytes
+        )
+
+    def online_count(self, project_id: str) -> int:
+        return 0
+
+    async def close_room(self, project_id: str) -> None:
+        return None
+
+    async def rename_live(self, project_id: str, name: str) -> None:
+        return None
+
+
+_runtime: CollaborationRuntime | None = None
+
+
+def set_collab_runtime(runtime: CollaborationRuntime | None) -> None:
+    global _runtime
+    _runtime = runtime
+
+
+def get_collab_runtime() -> CollaborationRuntime | None:
+    return _runtime
