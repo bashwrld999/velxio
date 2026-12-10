@@ -17,6 +17,7 @@ import {
 } from '../collab/seed';
 import { getDisplayName } from '../collab/identity';
 import { installCollabFileWriter } from '../lib/collabFileWriter';
+import { startFileBridge } from '../collab/fileBridge';
 
 function resetWorkspaceToStarter(): void {
   const doc = new Y.Doc();
@@ -50,6 +51,7 @@ export const CollabProjectPage: React.FC = () => {
     if (!id) return;
     let cancelled = false;
     let session: CollabSession | null = null;
+    let stopFileBridge: (() => void) | null = null;
     let statusHandler: ((event: { status: 'connected' | 'disconnected' | 'connecting' }) => void) | null =
       null;
     let syncHandler: ((synced: boolean) => void) | null = null;
@@ -134,6 +136,7 @@ export const CollabProjectPage: React.FC = () => {
             }, 'velxio-store');
           }
         });
+        stopFileBridge = startFileBridge(session.doc);
 
         if (!cancelled) setReady(true);
       } catch (err) {
@@ -149,6 +152,7 @@ export const CollabProjectPage: React.FC = () => {
     return () => {
       cancelled = true;
       installCollabFileWriter(null);
+      stopFileBridge?.();
       if (beforeUnload) window.removeEventListener('beforeunload', beforeUnload);
       if (session) {
         if (statusHandler) session.provider.off('status', statusHandler);

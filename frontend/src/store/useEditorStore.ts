@@ -244,6 +244,17 @@ interface EditorState {
     activeFileId: string | null,
   ) => void;
 
+  // Live collaboration file-tree operations.
+  ensureFileGroup: (groupId: string) => void;
+  applyRemoteFileAdd: (file: WorkspaceFile, groupId: string, order: number) => void;
+  applyRemoteFileUpdate: (
+    fileId: string,
+    patch: { name?: string; groupId?: string; order?: number },
+  ) => void;
+  applyRemoteFileRemove: (fileId: string) => void;
+  applyRemoteFolders: (groupId: string, folders: string[]) => void;
+  applyRemoteFileContent: (groupId: string, fileId: string, content: string) => void;
+
   // Settings.
   // Light/dark is NOT here: it is a whole-app preference shared with the
   // blog and the docs portal, so it lives in src/lib/theme.ts.
@@ -734,6 +745,114 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         activeFileId: chosenFile,
         openFileIds: chosenFile ? [chosenFile] : [],
         manifestViewBoardId: null,
+      };
+    }),
+
+  ensureFileGroup: (groupId) =>
+    set((s) => {
+      if (s.fileGroups[groupId]) return s;
+      return {
+        fileGroups: { ...s.fileGroups, [groupId]: [] },
+        activeGroupFileId: {
+          ...s.activeGroupFileId,
+          [groupId]: s.activeGroupFileId[groupId] ?? '',
+        },
+        openGroupFileIds: { ...s.openGroupFileIds, [groupId]: s.openGroupFileIds[groupId] ?? [] },
+      };
+    }),
+
+  applyRemoteFileAdd: (file, groupId, _order) =>
+    set((s) => {
+      const group = s.fileGroups[groupId] ?? [];
+      const existing = group.find((f) => f.id === file.id);
+      const nextGroup = existing
+        ? group.map((f) => (f.id === file.id ? file : f))
+        : [...group, file];
+      const isActive = s.activeGroupId === groupId;
+      return {
+        fileGroups: { ...s.fileGroups, [groupId]: nextGroup },
+        ...(isActive ? { files: nextGroup } : {}),
+      };
+    }),
+
+  applyRemoteFileUpdate: (fileId, patch) =>
+    set((s) => {
+      let fromGroup = '';
+      for (const [gid, files] of Object.entries(s.fileGroups)) {
+        if (files.some((f) => f.id === fileId)) {
+          fromGroup = gid;
+          break;
+        }
+      }
+      if (!fromGroup) return s;
+      const targetGroup = patch.groupId ?? fromGroup;
+      const current = s.fileGroups[fromGroup].find((f) => f.id === fileId)!;
+      const nextFile = {
+        ...current,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+      };
+      const fileGroups = { ...s.fileGroups };
+      if (targetGroup === fromGroup) {
+        fileGroups[fromGroup] = s.fileGroups[fromGroup].map((f) =>
+          f.id === fileId ? nextFile : f,
+        );
+      } else {
+        fileGroups[fromGroup] = s.fileGroups[fromGroup].filter((f) => f.id !== fileId);
+        fileGroups[targetGroup] = [...(s.fileGroups[targetGroup] ?? []), nextFile];
+      }
+      const activeGroup = s.activeGroupId;
+      return {
+        fileGroups,
+        ...(activeGroup === fromGroup || activeGroup === targetGroup
+          ? { files: fileGroups[activeGroup] ?? [] }
+          : {}),
+      };
+    }),
+
+  applyRemoteFileRemove: (fileId) =>
+    set((s) => {
+      let groupId = '';
+      for (const [gid, files] of Object.entries(s.fileGroups)) {
+        if (files.some((f) => f.id === fileId)) {
+          groupId = gid;
+          break;
+        }
+      }
+      if (!groupId) return s;
+      const fileGroups = {
+        ...s.fileGroups,
+        [groupId]: s.fileGroups[groupId].filter((f) => f.id !== fileId),
+      };
+      const openFileIds = s.openFileIds.filter((id) => id !== fileId);
+      const activeFileId =
+        s.activeFileId === fileId
+          ? (openFileIds[0] ?? fileGroups[s.activeGroupId]?.[0]?.id ?? '')
+          : s.activeFileId;
+      return {
+        fileGroups,
+        ...(s.activeGroupId === groupId ? { files: fileGroups[groupId] } : {}),
+        openFileIds,
+        activeFileId,
+        openGroupFileIds: {
+          ...s.openGroupFileIds,
+          [groupId]: (s.openGroupFileIds[groupId] ?? []).filter((id) => id !== fileId),
+        },
+      };
+    }),
+
+  applyRemoteFolders: (groupId, folders) =>
+    set((s) => ({
+      folderGroups: { ...s.folderGroups, [groupId]: folders },
+    })),
+
+  applyRemoteFileContent: (groupId, fileId, content) =>
+    set((s) => {
+      const group = s.fileGroups[groupId];
+      if (!group) return s;
+      const nextGroup = group.map((f) => (f.id === fileId ? { ...f, content } : f));
+      return {
+        fileGroups: { ...s.fileGroups, [groupId]: nextGroup },
+        ...(s.activeGroupId === groupId ? { files: nextGroup } : {}),
       };
     }),
 
