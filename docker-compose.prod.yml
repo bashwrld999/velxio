@@ -1,0 +1,41 @@
+# Public deployment overlay: Caddy terminates TLS and enforces per-person
+# HTTP Basic auth in front of the app.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Requires VELXIO_HOSTNAME and one user/hash pair per person in .env.
+# Generate a hash with:
+#   docker run --rm caddy:2 caddy hash-password --plaintext 'your long password'
+services:
+  caddy:
+    image: caddy:2
+    container_name: velxio-caddy
+    restart: unless-stopped
+    depends_on:
+      velxio:
+        condition: service_healthy
+    ports:
+      # Only these two ports should be forwarded from the router.
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      VELXIO_HOSTNAME: ${VELXIO_HOSTNAME:?Set the DDNS hostname in .env}
+      VELXIO_USER_1_NAME: ${VELXIO_USER_1_NAME:?Set the first login name in .env}
+      VELXIO_USER_1_HASH: ${VELXIO_USER_1_HASH:?Set the first password hash in .env}
+      VELXIO_USER_2_NAME: ${VELXIO_USER_2_NAME:?Set the second login name in .env}
+      VELXIO_USER_2_HASH: ${VELXIO_USER_2_HASH:?Set the second password hash in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  caddy_data:
+  caddy_config:

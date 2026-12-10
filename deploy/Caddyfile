@@ -1,0 +1,25 @@
+# Public home-server deployment.
+#
+# Caddy obtains and renews a Let's Encrypt certificate for the DDNS hostname
+# (ports 80 and 443 must reach this container), redirects HTTP to HTTPS,
+# enforces per-person Basic auth, and proxies everything — including the Yjs
+# WebSocket — to the app container. The app itself is never published.
+
+{$VELXIO_HOSTNAME} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	basic_auth {
+		{$VELXIO_USER_1_NAME} {$VELXIO_USER_1_HASH}
+		{$VELXIO_USER_2_NAME} {$VELXIO_USER_2_HASH}
+	}
+
+	reverse_proxy velxio:80
+}

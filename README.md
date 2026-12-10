@@ -419,6 +419,10 @@ Operational notes:
 - Both `docker/nginx.conf` (standalone image) and `frontend/nginx.conf` raise
   `client_max_body_size` to 64 MB and proxy `/api/collab/ws/` as a WebSocket
   with long read/send timeouts.
+- **Exposing it on the internet:** use the Caddy overlay described in
+  [docs/deployment/home-server.md](docs/deployment/home-server.md). It adds
+  automatic HTTPS for a DDNS hostname and one login per person, and keeps the
+  app bound to loopback. Never publish port 8001 or `3080` directly.
 
 ## Documentation
 

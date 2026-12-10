@@ -15,8 +15,11 @@ services:
         - qemu_license_key
     container_name: velxio-dev
     restart: unless-stopped
+    # Loopback only. For internet access terminate TLS and authenticate in
+    # front of it with docker-compose.prod.yml (Caddy), never by publishing
+    # this port directly.
     ports:
-      - "3080:80"
+      - "127.0.0.1:3080:80"
     env_file:
       - path: ./.env
         required: false
