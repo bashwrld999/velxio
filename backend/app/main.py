@@ -1,3 +1,4 @@
+import importlib.util
 import logging
 import os
 import sys
@@ -21,6 +22,8 @@ from app.core.config import settings
 from app.core.hooks import run_lifespan_startup
 from app.core.hooks import health_detail, health_probe
 
+from app.collab.origin import allowed_origins
+
 # OSS-only collaboration. Imported defensively: an old install upgraded
 # without `pip install -r requirements.txt` must still boot, just with the
 # feature disabled.
@@ -28,6 +31,8 @@ try:
     from app.collab import metadata as collab_metadata
     from app.collab.routes import router as collab_router
     from app.collab.runtime import NullCollabRuntime, set_collab_runtime
+    from app.collab.server import CollabServer, make_on_connect, make_store_factory
+    from pycrdt.websocket import ASGIServer
 
     _collab_imports_ok = True
 except ImportError as exc:  # pragma: no cover - exercised by a missing-dep smoke
@@ -38,9 +43,15 @@ except ImportError as exc:  # pragma: no cover - exercised by a missing-dep smok
     from app.collab.runtime import NullCollabRuntime, set_collab_runtime  # type: ignore
 
     _collab_imports_ok = False
+    CollabServer = None  # type: ignore[assignment,misc]
+    ASGIServer = None  # type: ignore[assignment,misc]
+    make_on_connect = None  # type: ignore[assignment]
+    make_store_factory = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
+_collab_server = None
+_collab_data_dir = None
 if _collab_imports_ok and collab_metadata is not None:
     _collab_data_dir = (
         Path(settings.COLLAB_DATA_DIR)
@@ -53,7 +64,20 @@ if _collab_imports_ok and collab_metadata is not None:
     except Exception:  # pragma: no cover - filesystem failure
         logger.exception("Could not initialise the collaboration catalog")
 
-set_collab_runtime(NullCollabRuntime())
+# The pro overlay owns its own projects. Never expose the OSS shared catalog
+# there, even if the environment variables are left enabled.
+_overlay_present = importlib.util.find_spec("app.pro") is not None
+if (
+    _collab_imports_ok
+    and not _overlay_present
+    and getattr(settings, "COLLAB_ENABLED", True)
+    and CollabServer is not None
+    and make_store_factory is not None
+):
+    _collab_server = CollabServer(make_store_factory(_collab_data_dir))
+    set_collab_runtime(_collab_server)
+else:
+    set_collab_runtime(NullCollabRuntime())
 
 
 def _asyncio_exception_handler(loop: asyncio.AbstractEventLoop, context: dict) -> None:
@@ -76,14 +100,29 @@ def _asyncio_exception_handler(loop: asyncio.AbstractEventLoop, context: dict) -
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     asyncio.get_event_loop().set_exception_handler(_asyncio_exception_handler)
+    collab_started = False
+    if _collab_server is not None:
+        try:
+            await _collab_server.__aenter__()
+            collab_started = True
+        except Exception:
+            logger.exception("Could not start collaboration rooms; feature disabled")
     # Each module that needs async startup (DB schema creation, legacy column
     # migrations, cache warmers, …) registers a hook with
     # register_lifespan_startup() at import time. The OSS auth/DB stack
     # registers the create_all + ALTER TABLE migration block above; the
     # private overlay's register_pro() can add more. Running zero hooks is
     # the expected behavior of a stateless OSS image.
-    await run_lifespan_startup()
-    yield
+    try:
+        await run_lifespan_startup()
+        yield
+    finally:
+        if collab_started and _collab_server is not None:
+            try:
+                await _collab_server.shutdown()
+                await _collab_server.__aexit__(None, None, None)
+            except Exception:
+                logger.exception("Could not shut down collaboration rooms cleanly")
 
 
 app = FastAPI(
@@ -111,19 +150,21 @@ app = FastAPI(
 # host OS or Tauri version.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:5174",
-        "http://localhost:5175",
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-        settings.FRONTEND_URL,
-    ],
+    allow_origins=allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Collaboration WebSocket rooms. The mount is registered even while the
+# server is stopped; the lifespan below starts it. When the feature is
+# disabled there is no mount, so clients get a failed handshake and the SPA
+# falls back to its disabled state.
+if _collab_server is not None and ASGIServer is not None and make_on_connect is not None:
+    app.mount(
+        "/api/collab/ws",
+        ASGIServer(_collab_server, on_connect=make_on_connect(_collab_server)),
+    )
 
 # Include routers
 app.include_router(compile.router, prefix="/api/compile", tags=["compilation"])
