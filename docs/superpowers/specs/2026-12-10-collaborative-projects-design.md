@@ -577,14 +577,16 @@ immediately:
   dedicated `applyRemoteComponentProps(id, props)` for the authored property
   map. A props update that arrives before its component is ignored; the
   component add will read it.
-  **Do not route remote props through `updateComponent`**: its live-sensor
-  bookkeeping clears a live record for every key absent from the incoming
-  object, and the sanitised remote payload deliberately omits live/state keys.
-  That would turn a local sensor reading into an "authored" value and push it
-  back into Yjs. The remote action keeps a per-component `lastRemoteProps`
-  snapshot, removes keys that disappeared remotely (unless they are live),
-  merges the rest, and never clears a live record for a key that was not in the
-  payload.
+  **Do not route remote props through `updateComponent` with only the remote
+  object**: its live-sensor bookkeeping clears a live record for every key
+  absent from the incoming object, and the sanitised remote payload
+  deliberately omits live/state keys. That would turn a local sensor reading
+  into an "authored" value and push it back into Yjs. `applyRemoteComponentProps`
+  builds the next property object as: every key currently reported by
+  `livePropertyKeys(id)` plus `state` plus a boolean `value`, all with their
+  current local values, then the remote authored keys on top. Calling
+  `updateComponent` with that merged object preserves live records and still
+  removes authored keys that disappeared remotely.
 - Wires: `addWire(wire)`, `updateWire(id, wire)`, `removeWire(id)`. Before
   adding a wire, verify both endpoint component/board ids exist in the current
   store; a wire whose part has not arrived yet is skipped and logged (the
@@ -1010,8 +1012,9 @@ Build in this order; each milestone is independently verifiable:
   `CORSMiddleware` and the WebSocket `on_connect` check; mount the ASGI app,
   start/stop the server in the lifespan, include the REST router.
 - `docker/nginx.conf` — WebSocket location.
-- `backend/tests/test_collab_api.py`, `test_collab_persistence.py`,
-  `test_collab_room_eviction.py`.
+- `test/backend/unit/test_collab_api.py`, `test_collab_persistence.py`,
+  `test_collab_room_eviction.py` (pytest's `testpaths` is
+  `test/backend/unit`, not `backend/tests`).
 
 ### Frontend
 
