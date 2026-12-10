@@ -5,7 +5,7 @@ import { EditorPage } from './EditorPage';
 import { useCollabStore } from '../store/useCollabStore';
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
-import { useLocalizedHref } from '../i18n/useLocalizedNavigate';
+import { useLocalizedHref, useLocalizedNavigate } from '../i18n/useLocalizedNavigate';
 import { getCollabStatus, getProject } from '../services/collabService';
 import { connectCollabSession, destroyCollabSession, type CollabSession } from '../collab/session';
 import {
@@ -15,7 +15,8 @@ import {
   seedFromVlx,
   starterVlxPayload,
 } from '../collab/seed';
-import { getDisplayName } from '../collab/identity';
+import { getDisplayName, setDisplayName } from '../collab/identity';
+import { CollabNameModal } from '../components/collab/CollabNameModal';
 import { installCollabFileWriter } from '../lib/collabFileWriter';
 import { startFileBridge } from '../collab/fileBridge';
 import { startCircuitBridge } from '../collab/circuitBridge';
@@ -41,8 +42,11 @@ function resetWorkspaceToStarter(): void {
 export const CollabProjectPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const localize = useLocalizedHref();
+  const navigate = useLocalizedNavigate();
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
+  const [identity, setIdentity] = useState<string | null>(() => getDisplayName());
+  const [namePrompt, setNamePrompt] = useState(() => getDisplayName() === null);
   const setProject = useCollabStore((s) => s.setProject);
   const setStatus = useCollabStore((s) => s.setStatus);
   const setProjectName = useCollabStore((s) => s.setProjectName);
@@ -50,6 +54,10 @@ export const CollabProjectPage: React.FC = () => {
 
   useEffect(() => {
     if (!id) return;
+    if (!identity) {
+      setNamePrompt(true);
+      return;
+    }
     let cancelled = false;
     let session: CollabSession | null = null;
     let stopFileBridge: (() => void) | null = null;
@@ -70,7 +78,7 @@ export const CollabProjectPage: React.FC = () => {
         const project = await getProject(id);
         if (cancelled) return;
         setProjectName(project.name);
-        const sessionResult = await connectCollabSession(id, getDisplayName() ?? 'Guest');
+        const sessionResult = await connectCollabSession(id, identity);
         if (cancelled) {
           destroyCollabSession(sessionResult);
           return;
@@ -175,12 +183,32 @@ export const CollabProjectPage: React.FC = () => {
     };
   }, [
     id,
+    identity,
     setError,
     setProject,
     setProjectName,
     setSchemaVersion,
     setStatus,
   ]);
+
+  if (namePrompt) {
+    return (
+      <>
+        <CollabNameModal
+          initial={identity ?? ''}
+          onConfirm={(name) => {
+            const normalized = setDisplayName(name);
+            setIdentity(normalized);
+            setNamePrompt(false);
+          }}
+          onCancel={() => navigate('/projects')}
+        />
+        <div style={{ maxWidth: 640, margin: '80px auto', padding: 24 }}>
+          <p>Waiting for your name…</p>
+        </div>
+      </>
+    );
+  }
 
   if (error) {
     return (

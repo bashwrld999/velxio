@@ -111,11 +111,11 @@ describe('collab document', () => {
   it('preserves board options and SPIFFS uploads in the seed', () => {
     const p = starterVlxPayload();
     p.boards[0].boardOptions = { psram: true } as never;
-    p.boards[0].spiffsFiles = [{ name: 'a.txt', contentB64: 'YQ==' }];
+    p.boards[0].spiffsFiles = [{ name: 'a.txt', contentB64: 'YQ==', size: 1 }];
     const doc = new Y.Doc();
     seedFromVlx(doc, p, 'Demo');
     const ws = readDocToWorkspace(doc);
     expect(ws.boards[0].boardOptions).toEqual({ psram: true });
-    expect(ws.boards[0].spiffsFiles).toEqual([{ name: 'a.txt', contentB64: 'YQ==' }]);
+    expect(ws.boards[0].spiffsFiles).toEqual([{ name: 'a.txt', contentB64: 'YQ==', size: 1 }]);
   });
 });

@@ -28,6 +28,9 @@ import { useEditorStore } from '../store/useEditorStore';
 import { useCompileLogsStore } from '../store/useCompileLogsStore';
 import { useOscilloscopeStore } from '../store/useOscilloscopeStore';
 import { useProjectStore } from '../store/useProjectStore';
+import { useCollabStore } from '../store/useCollabStore';
+import { blocksSharedWorkspace } from '../lib/collabGuard';
+import { useLocalizedNavigate } from '../i18n/useLocalizedNavigate';
 import {
   NewProjectDialog,
   clearWorkspaceForStarter,
@@ -36,6 +39,7 @@ import { useAutoSaveProject } from '../hooks/useAutoSaveProject';
 import { registerEditorCommand } from '../lib/editorCommands';
 import { whenNewsClear } from '../lib/newsGate';
 import { EditorMenuBar } from '../components/editor/EditorMenuBar';
+import { CollabChrome } from '../components/collab/CollabChrome';
 import type { CompilationLog } from '../utils/compilationLogger';
 import { isTypingTarget } from '../utils/isTypingTarget';
 import '../App.css';
@@ -86,6 +90,9 @@ export const EditorPage: React.FC = () => {
   // Silent auto-save for the loaded project (only fires when authed AND
   // currentProject has a UUID — see useAutoSaveProject for the gating rules).
   const autoSave = useAutoSaveProject();
+  const navigate = useLocalizedNavigate();
+  const collabProjectId = useCollabStore((s) => s.projectId);
+  const collabActive = !!collabProjectId;
 
   const [editorWidthPct, setEditorWidthPct] = useState(45);
   // Desktop-only 3-way layout switch (code-only / circuit-only / both).
@@ -128,8 +135,8 @@ export const EditorPage: React.FC = () => {
   // user who was building something and signed in lands back on their circuit
   // (not the empty starter board). One-shot; see utils/workspaceDraft.
   useEffect(() => {
-    restoreStashedWorkspace();
-  }, []);
+    if (!blocksSharedWorkspace('restore', collabActive)) restoreStashedWorkspace();
+  }, [collabActive]);
 
   const [showNewProjectDialog, setShowNewProjectDialog] = useState(false);
 
@@ -286,8 +293,13 @@ export const EditorPage: React.FC = () => {
   // from here into the dialog's selection handler — Cancel/ESC now leaves
   // the current workspace untouched, so the old confirm dialog is gone.
   const handleNewClick = useCallback(() => {
+    if (blocksSharedWorkspace('new', collabActive)) {
+      window.alert('Leave this shared project before starting a new workspace.');
+      navigate('/projects');
+      return;
+    }
     setShowNewProjectDialog(true);
-  }, []);
+  }, [collabActive, navigate]);
 
   // Track mobile breakpoint
   useEffect(() => {
@@ -677,6 +689,11 @@ export const EditorPage: React.FC = () => {
             </svg>
             <span>{t('editor.shell.circuit')}</span>
           </button>
+          {isMobile && (
+            <div style={{ marginLeft: 'auto', display: 'flex', overflow: 'hidden' }}>
+              <CollabChrome />
+            </div>
+          )}
         </nav>
       )}
 
@@ -713,7 +730,12 @@ export const EditorPage: React.FC = () => {
                 }}
               >
                 <div style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
-                  <FileExplorer onSaveClick={handleSaveClick} onNewClick={handleNewClick} autoSave={autoSave} />
+                  <FileExplorer
+                    onSaveClick={handleSaveClick}
+                    onNewClick={handleNewClick}
+                    autoSave={autoSave}
+                    collab={collabActive}
+                  />
                 </div>
                 {accountBlock && (
                   <div className="explorer-account-footer">{accountBlock}</div>

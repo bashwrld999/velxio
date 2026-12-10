@@ -37,6 +37,7 @@ import {
   getEditorCommandsVersion,
   type EditorCommandId,
 } from '../../lib/editorCommands';
+import { CollabChrome } from '../collab/CollabChrome';
 import './EditorMenuBar.css';
 
 type Item =
@@ -506,6 +507,7 @@ export const EditorMenuBar: React.FC = () => {
       {menu('run', t('editor.menu.run', 'Run'), runItems)}
       {menu('account', t('editor.menu.account', 'Account'), [])}
       {menu('help', t('editor.menu.help', 'Help'), helpItems)}
+      <CollabChrome />
     </div>
   );
 };

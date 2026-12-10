@@ -23,6 +23,7 @@
 
 import { triggerDownloadVlx } from '../utils/vlxFile';
 import { useProjectStore } from '../store/useProjectStore';
+import { useCollabStore } from '../store/useCollabStore';
 
 let _impl: (() => void) | null = null;
 
@@ -35,7 +36,8 @@ function defaultSaveAction(): void {
   // Use the loaded project's name if there is one (slug/identity tracking
   // doesn't require auth — useProjectStore stays in OSS).
   const proj = useProjectStore.getState().currentProject;
-  const name = proj?.slug ?? proj?.id ?? undefined;
+  const collabName = useCollabStore.getState().projectName;
+  const name = collabName || proj?.slug || proj?.id || undefined;
   const filename = triggerDownloadVlx({ name });
   // eslint-disable-next-line no-console
   console.info(`[oss] downloaded workspace as ${filename}`);

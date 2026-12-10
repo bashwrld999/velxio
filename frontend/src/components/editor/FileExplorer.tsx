@@ -98,8 +98,10 @@ const IcoNewWorkspace = () => (
 
 /** Tooltip for the Save button: the plain action when no project is
  *  loaded, otherwise the auto-save status and the last save time. */
-function saveButtonTitle(t: TFunction, autoSave?: AutoSaveState): string {
-  const base = t('editor.fileExplorer.saveProject');
+function saveButtonTitle(t: TFunction, autoSave?: AutoSaveState, collab?: boolean): string {
+  const base = collab
+    ? t('editor.fileExplorer.exportVlx', 'Export .vlx — the project is saved automatically')
+    : t('editor.fileExplorer.saveProject');
   if (!autoSave) return base;
   const when = autoSave.lastSavedAt
     ? ` — ${t('editor.fileExplorer.lastSaved', 'last saved')} ${new Date(autoSave.lastSavedAt).toLocaleTimeString()}`
@@ -451,6 +453,8 @@ interface FileExplorerProps {
    *  pulsing = saving, red = save failed. Replaces the text pill the header
    *  used to render ("Unsaved changes"), which ate toolbar width. */
   autoSave?: AutoSaveState;
+  /** Live shared project: saves are automatic, the button exports .vlx. */
+  collab?: boolean;
 }
 
 const SAVE_STATUS_CLASS: Record<AutoSaveState['status'], string> = {
@@ -461,7 +465,7 @@ const SAVE_STATUS_CLASS: Record<AutoSaveState['status'], string> = {
   error: 'is-error',
 };
 
-export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewClick, autoSave }) => {
+export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewClick, autoSave, collab }) => {
   const { t } = useTranslation();
   // Hidden <input type="file"> we trigger via ref when the user clicks
   // the Open project button.  Accepts both .vlx (Velxio native) and .zip
@@ -477,6 +481,10 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
     // Reset so picking the SAME file again later still fires onchange.
     e.target.value = '';
     if (!file) return;
+    if (collab) {
+      window.alert('Leave this shared project before importing a .vlx file.');
+      return;
+    }
     const friendlyName = file.name.toLowerCase().endsWith('.zip') ? 'Wokwi .zip' : '.vlx';
     const confirmed = await showConfirmDialog(
       t('editor.fileExplorer.confirmLoad.message', { type: friendlyName }),
@@ -554,7 +562,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
     } catch (err) {
       showMessageDialog((err as Error).message, { kind: 'error' });
     }
-  }, [t]);
+  }, [t, collab]);
 
   const {
     fileGroups,
@@ -963,9 +971,9 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
             onChange={onChipImageChosen}
           />
           <button
-            className={`file-explorer-save-btn${autoSave ? ` ${SAVE_STATUS_CLASS[autoSave.status]}` : ''}`}
-            title={saveButtonTitle(t, autoSave)}
-            aria-label={saveButtonTitle(t, autoSave)}
+            className={`file-explorer-save-btn${collab ? ' is-saved' : autoSave ? ` ${SAVE_STATUS_CLASS[autoSave.status]}` : ''}`}
+            title={saveButtonTitle(t, autoSave, collab)}
+            aria-label={saveButtonTitle(t, autoSave, collab)}
             onClick={onSaveClick}
           >
             <IcoSave />
@@ -1189,7 +1197,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                           <span className="file-explorer-name">{fileBasename(file.name)}</span>
                         )}
 
-                        {file.modified && (
+                        {!collab && file.modified && (
                           <span className="file-explorer-dot" title={t('editor.fileExplorer.unsavedChanges')} />
                         )}
                       </div>
@@ -1472,7 +1480,7 @@ export const FileExplorer: React.FC<FileExplorerProps> = ({ onSaveClick, onNewCl
                           <FileIcon name={file.name} />
                         </span>
                         <span className="file-explorer-name">{file.name}</span>
-                        {file.modified && (
+                        {!collab && file.modified && (
                           <span className="file-explorer-dot" title={t('editor.fileExplorer.unsavedChanges')} />
                         )}
                       </div>
