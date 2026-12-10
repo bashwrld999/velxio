@@ -100,9 +100,10 @@ fi
 
 # Start FastAPI backend in the background on port 8001
 echo "🚀 Starting Velxio Backend..."
-# One worker is deliberate: collaboration rooms are in memory. The explicit
-# ws-max-size keeps large Yjs updates working if uvicorn's default changes.
-uvicorn app.main:app --host 127.0.0.1 --port 8001 --ws-max-size 16777216 &
+# One worker is deliberate: collaboration rooms are in memory. ws-max-size is
+# 64 MiB so a document accepted by the 32 MiB initial-state cap can still be
+# delivered in one sync message; nginx allows the same 64 MiB.
+uvicorn app.main:app --host 127.0.0.1 --port 8001 --ws-max-size 67108864 &
 UVICORN_PID=$!
 
 # Wait for backend to be healthy before starting nginx

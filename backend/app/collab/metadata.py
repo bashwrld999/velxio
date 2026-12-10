@@ -21,6 +21,7 @@ _DATA_DIR: Path | None = None
 DEFAULT_NAME = "Untitled project"
 MAX_NAME_LENGTH = 80
 SNAPSHOT_LIMIT = 20
+SNAPSHOT_TOTAL_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -179,21 +180,43 @@ def add_snapshot(
     *,
     created_at: float | None = None,
     limit: int = SNAPSHOT_LIMIT,
+    max_bytes: int = SNAPSHOT_TOTAL_BYTES,
 ) -> SnapshotMeta:
-    """Store a point-in-time copy and keep only the newest ``limit``."""
+    """Store a point-in-time copy and keep the newest ``limit`` snapshots.
+
+    Also enforces a total-bytes budget so a long-lived project cannot fill the
+    data volume; the newest snapshot is always kept, even above the budget.
+    """
     timestamp = time.time() if created_at is None else created_at
+    limit = max(1, limit)
     with _connect() as conn:
         cur = conn.execute(
             "INSERT INTO snapshots (project_id, created_at, state) VALUES (?, ?, ?)",
             (project_id, timestamp, state),
         )
         snapshot_id = int(cur.lastrowid)
-        conn.execute(
-            "DELETE FROM snapshots WHERE project_id = ? AND id NOT IN ("
-            "SELECT id FROM snapshots WHERE project_id = ? "
-            "ORDER BY created_at DESC, id DESC LIMIT ?)",
-            (project_id, project_id, limit),
-        )
+        rows = conn.execute(
+            "SELECT id, length(state) AS size FROM snapshots "
+            "WHERE project_id = ? ORDER BY created_at DESC, id DESC",
+            (project_id,),
+        ).fetchall()
+        keep: list[int] = []
+        total = 0
+        for row in rows:
+            size = int(row["size"])
+            if len(keep) >= limit or (keep and total + size > max_bytes):
+                break
+            keep.append(int(row["id"]))
+            total += size
+        if keep:
+            placeholders = ",".join("?" for _ in keep)
+            conn.execute(
+                f"DELETE FROM snapshots WHERE project_id = ? "
+                f"AND id NOT IN ({placeholders})",
+                (project_id, *keep),
+            )
+        else:  # pragma: no cover - limit is always >= 1
+            conn.execute("DELETE FROM snapshots WHERE project_id = ?", (project_id,))
     return SnapshotMeta(
         id=snapshot_id,
         project_id=project_id,

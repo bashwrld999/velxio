@@ -387,10 +387,16 @@ classroom. It is intended for a trusted network or VPN, not the public
 internet: there is **no authentication**, and anyone who can reach the server
 can view, edit, rename or delete every project.
 
-- The `/projects` page lists every project on the server.
+- The `/projects` page lists every project on the server; **Duplicate** makes a
+  copy from the live state.
 - Projects save automatically on the server; there is no Save button to forget.
 - Several people can open the same project at once. Code edits merge
   character-by-character with remote cursors; circuit changes appear live.
+- Presence chips show who is connected, which file they are viewing, and when
+  they are typing. Clicking a chip jumps to their file and cursor.
+- **History** keeps automatic snapshots while people edit (every 10 minutes,
+  20 per project and a 64 MB total budget), plus manual checkpoints. Restore
+  replaces the document and reloads every connected client.
 - A display name (stored in the browser) is the only identity.
 - The Save button downloads a portable `.vlx` export.
 
@@ -399,12 +405,20 @@ Operational notes:
 - Keep a single `uvicorn` worker. Rooms are in memory; multiple workers would
   split clients into separate live sessions.
 - Data lives in `$DATA_DIR/collab` (default `backend/data/collab` locally):
-  `projects.db` and `ystore.db`. Back up that directory.
+  `projects.db` (catalog + snapshot history) and `ystore.db` (live Yjs
+  updates). Back up that directory while the server is stopped, or export
+  `.vlx` files.
+- Bare-metal runs should pass `--ws-max-size 67108864` to uvicorn so a document
+  accepted by the 32 MB initial-state cap can be delivered in one sync message.
+  The Docker entrypoint already does this.
+- Snapshot cadence is configurable with `COLLAB_SNAPSHOT_INTERVAL_SECONDS`
+  (default 600, minimum 30).
 - Disable with `VELXIO_COLLAB=0` on the backend; rebuild the frontend with
   `VITE_COLLAB=false` to hide the UI. Pro and desktop builds do not expose
   these routes.
-- `docker/nginx.conf` raises `client_max_body_size` to 64 MB for the initial
-  Yjs snapshot and proxies `/api/collab/ws/` as a WebSocket.
+- Both `docker/nginx.conf` (standalone image) and `frontend/nginx.conf` raise
+  `client_max_body_size` to 64 MB and proxy `/api/collab/ws/` as a WebSocket
+  with long read/send timeouts.
 
 ## Documentation
 

@@ -126,6 +126,16 @@ def test_snapshot_history_is_capped(tmp_path):
     assert len(metadata.list_snapshots("a" * 32)) == 20
 
 
+def test_snapshot_history_is_capped_by_total_bytes(tmp_path):
+    _client(tmp_path)
+    pid = "b" * 32
+    for _ in range(10):
+        metadata.add_snapshot(pid, b"x" * 100, max_bytes=250)
+    snapshots = metadata.list_snapshots(pid)
+    assert len(snapshots) == 2
+    assert sum(snapshot.size for snapshot in snapshots) <= 250
+
+
 def test_name_is_normalised_and_bad_state_is_rejected(tmp_path):
     c = _client(tmp_path)
     r = c.post("/api/collab/projects", json={"name": "\x00  ", "initial_state": _state()})

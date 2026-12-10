@@ -316,6 +316,9 @@ Self-hosted OSS web builds can also enable the optional collaboration catalog
 (`VELXIO_COLLAB=1`, the default): `/api/collab/projects` + a `pycrdt-websocket`
 room per project, persisted in `DATA_DIR/collab`. The frontend routes are
 `/projects` and `/projects/:id`; pro and desktop builds do not register them.
+The catalog database also keeps point-in-time snapshots (20 per project, 64 MB
+total budget) used by the History dialog; restore replaces the stored updates
+and reloads every connected client.
 
 ---
 
