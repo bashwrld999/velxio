@@ -1,12 +1,12 @@
-export interface CollabEnv {
-  VITE_PRO_BUILD?: string | boolean;
-  VITE_DESKTOP?: string | boolean;
-  VITE_COLLAB?: string | boolean;
+export type CollabEnv = Record<string, unknown>;
+
+function truthy(value: unknown): boolean {
+  return value === true || value === 'true' || value === '1';
 }
 
 /** OSS web builds only; pro and desktop builds never expose /projects. */
 export function collabRoutesEnabled(env: CollabEnv): boolean {
-  return !env.VITE_PRO_BUILD && !env.VITE_DESKTOP;
+  return !truthy(env.VITE_PRO_BUILD) && !truthy(env.VITE_DESKTOP);
 }
 
 /** The nav link and root redirect; VITE_COLLAB can opt out of the UI. */

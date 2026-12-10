@@ -15,7 +15,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { buildSavePayload } from '../utils/projectPayload';
-import { buildLoadPayload } from '../pages/ProjectByIdPage';
+import { buildLoadPayload } from '../utils/projectLoad';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import type { BoardInstance } from '../types/board';
 

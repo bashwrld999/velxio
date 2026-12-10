@@ -7,6 +7,7 @@ import { LanguageSwitcher } from './LanguageSwitcher';
 import { ThemeToggle } from './ThemeToggle';
 import { useLocalizedHref, useCurrentLocale } from '../../i18n/useLocalizedNavigate';
 import { blogUrlFor } from '../../i18n/path';
+import { collabUiEnabled } from '../../collab/flags';
 import { trackVisitGitHub, trackVisitDiscord } from '../../utils/analytics';
 import { applyStripLayout, STRIP_BELOW_CLASS } from './headerStripFit';
 import './LanguageSwitcher.css';
@@ -182,6 +183,14 @@ export const AppHeader: React.FC<AppHeaderProps> = ({ editorMenu, editorToolbar 
             <Link to={localize('/editor/')} className={'header-nav-link' + isActive('/editor')}>
               {t('header.nav.editor')}
             </Link>
+            {collabUiEnabled(import.meta.env) && (
+              <Link
+                to={localize('/projects')}
+                className={'header-nav-link' + isActive('/projects')}
+              >
+                {t('header.nav.projects', 'Projects')}
+              </Link>
+            )}
             {import.meta.env.VITE_PRO_BUILD && (
               <>
                 <Link to={localize('/about')} className={'header-nav-link' + isActive('/about')}>

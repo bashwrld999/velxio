@@ -9,7 +9,7 @@
  * only case allowed to synthesise a board from board_type).
  */
 import { describe, it, expect } from 'vitest';
-import { buildLoadPayload } from '../pages/ProjectByIdPage';
+import { buildLoadPayload } from '../utils/projectLoad';
 
 const base = {
   id: 'p1',
