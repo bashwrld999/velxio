@@ -30,7 +30,7 @@
  */
 
 import type { BoardInstance } from '../types/board';
-import type { Component } from '../types/component';
+import type { ESP32BoardOptions, SpiffsFile } from '../types/boardOptions';
 import type { Wire } from '../types/wire';
 import { useEditorStore, chipFileGroupId } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
@@ -38,6 +38,14 @@ import { useProjectStore } from '../store/useProjectStore';
 
 const VLX_FORMAT = 'velxio-project';
 const VLX_VERSION = 1;
+
+export interface VlxComponent {
+  id: string;
+  metadataId: string;
+  x: number;
+  y: number;
+  properties: Record<string, unknown>;
+}
 
 export interface VlxPayload {
   format: typeof VLX_FORMAT;
@@ -60,6 +68,10 @@ export interface VlxPayload {
     seatedOn?: string;
     scale?: number;
     sdFiles?: Array<{ name: string; contentB64: string }>;
+    /** ESP32 board options and SPIFFS uploads. Optional additions; old
+     *  readers ignore them. */
+    boardOptions?: ESP32BoardOptions;
+    spiffsFiles?: SpiffsFile[];
     /** Declared library manifest (compile scope). Absent in old files. */
     libraries?: string[];
   }>;
@@ -67,7 +79,7 @@ export interface VlxPayload {
   /** EMPTY folders per group (folders holding files exist via name prefixes).
    *  Optional — absent in projects saved before folders shipped. */
   folderGroups?: Record<string, string[]>;
-  components: Component[];
+  components: VlxComponent[];
   wires: Wire[];
   activeBoardId: string | null;
 }
@@ -97,6 +109,10 @@ function serialisableBoard(b: BoardInstance) {
     // Built-in SD slot uploads (XIAO Sense etc.) travel with the project,
     // exactly like a microsd-card component's properties.sdFiles do.
     sdFiles: b.sdFiles,
+    // ESP32 board options and SPIFFS uploads. Optional additions; old readers
+    // ignore them.
+    boardOptions: b.boardOptions,
+    spiffsFiles: b.spiffsFiles,
     // The declared manifest must survive the .vlx round-trip: dropping it
     // silently reverted re-imported projects to scan-all resolution
     // (2026-08 library-contamination investigation).

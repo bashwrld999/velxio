@@ -24,7 +24,7 @@ export function normalizeFolderPath(path: string): string {
     .join('/');
 }
 
-const DEFAULT_INO_CONTENT = `// Arduino Blink Example
+export const DEFAULT_INO_CONTENT = `// Arduino Blink Example
 void setup() {
   pinMode(LED_BUILTIN, OUTPUT);
 }
@@ -232,6 +232,15 @@ interface EditorState {
   replaceFileGroups: (
     groups: Record<string, { name: string; content: string }[]>,
     folders?: Record<string, string[]>,
+  ) => void;
+  /** Create an empty group without seeding family-default files. */
+  createEmptyFileGroup: (groupId: string) => void;
+  /** Replace the workspace with a live collab document's files. */
+  hydrateCollabFiles: (
+    groups: Record<string, WorkspaceFile[]>,
+    folders: Record<string, string[]>,
+    activeGroupId: string,
+    activeFileId: string | null,
   ) => void;
 
   // Settings.
@@ -677,6 +686,52 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       };
     });
   },
+
+  createEmptyFileGroup: (groupId) =>
+    set((s) => {
+      if (s.fileGroups[groupId]) return s;
+      return {
+        fileGroups: { ...s.fileGroups, [groupId]: [] },
+        activeGroupFileId: {
+          ...s.activeGroupFileId,
+          [groupId]: s.activeGroupFileId[groupId] ?? '',
+        },
+        openGroupFileIds: { ...s.openGroupFileIds, [groupId]: s.openGroupFileIds[groupId] ?? [] },
+      };
+    }),
+
+  hydrateCollabFiles: (groups, folders, activeGroupId, activeFileId) =>
+    set(() => {
+      const groupIds = Object.keys(groups);
+      const chosenGroup = groups[activeGroupId] ? activeGroupId : (groupIds[0] ?? '');
+      const groupFiles = groups[chosenGroup] ?? [];
+      const chosenFile =
+        activeFileId && groupFiles.some((f) => f.id === activeFileId)
+          ? activeFileId
+          : (groupFiles[0]?.id ?? '');
+      const activeGroupFileId: Record<string, string> = {};
+      const openGroupFileIds: Record<string, string[]> = {};
+      for (const gid of groupIds) {
+        const first = groups[gid]?.[0]?.id ?? '';
+        activeGroupFileId[gid] = first;
+        openGroupFileIds[gid] = first ? [first] : [];
+      }
+      if (chosenGroup) {
+        activeGroupFileId[chosenGroup] = chosenFile;
+        openGroupFileIds[chosenGroup] = chosenFile ? [chosenFile] : [];
+      }
+      return {
+        fileGroups: groups,
+        folderGroups: folders,
+        activeGroupId: chosenGroup,
+        activeGroupFileId,
+        openGroupFileIds,
+        files: groupFiles,
+        activeFileId: chosenFile,
+        openFileIds: chosenFile ? [chosenFile] : [],
+        manifestViewBoardId: null,
+      };
+    }),
 
   // ── Settings ──────────────────────────────────────────────────────────────
 

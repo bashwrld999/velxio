@@ -28,7 +28,7 @@ function chipGroupIdsWithFiles(): string[] {
 }
 
 /** Strip BoardInstance down to JSON-safe fields (drop runtime state). */
-function serialisableBoard(b: BoardInstance) {
+export function serialisableBoard(b: BoardInstance) {
   return {
     id: b.id,
     name: b.name,
