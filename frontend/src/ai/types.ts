@@ -102,6 +102,16 @@ export interface ProviderSettings {
   supportsTools?: boolean | null;
 }
 
+export interface ProviderProfile extends ProviderSettings {
+  id: string;
+  name: string;
+}
+
+export interface ProviderProfilesState {
+  profiles: ProviderProfile[];
+  activeId: string | null;
+}
+
 export interface AiStatus {
   enabled: boolean;
   model: string | null;

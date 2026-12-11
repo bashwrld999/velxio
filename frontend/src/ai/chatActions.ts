@@ -10,6 +10,8 @@ export function canRetry(message: StoredChatMessage): boolean {
   if (message.role !== 'assistant' || message.status === 'streaming') {
     return false;
   }
+  // A compaction summary is context, not a prompt to re-run.
+  if (message.author === 'Conversation summary') return false;
   // A reverted turn left the project as it was before it started.
   if (message.reverted === true) return true;
   if (message.mutated === true) return false;

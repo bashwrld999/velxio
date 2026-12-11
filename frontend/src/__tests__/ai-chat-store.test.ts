@@ -3,7 +3,19 @@ import {
   addTurnUsage,
   clearChat,
   clearUsage,
+  archiveChatThread,
+  clearChatThreads,
+  deleteChatThread,
+  listChatThreads,
+  loadProviderProfiles,
+  takeChatThread,
+  threadTitle,
   loadUsage,
+  profileNameFor,
+  removeProviderProfile,
+  saveProviderProfiles,
+  setActiveProviderProfile,
+  upsertProviderProfile,
   clearProviderKey,
   getSessionId,
   loadChat,
@@ -167,5 +179,127 @@ describe('provider capability', () => {
     });
     expect(message.mutated).toBe(true);
     expect(message.tools[0].detail).toBe('x');
+  });
+});
+
+describe('provider profiles', () => {
+  it('names a profile from the host and migrates the single provider', () => {
+    saveProviderProfiles({ profiles: [], activeId: null });
+    saveProvider({
+      mode: 'custom',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'm',
+      apiKey: 'k',
+      supportsTools: true,
+    });
+    const state = loadProviderProfiles();
+    expect(state.profiles).toHaveLength(1);
+    expect(state.profiles[0].name).toBe('openrouter.ai');
+    expect(loadProvider()).toMatchObject({
+      mode: 'custom',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'm',
+    });
+  });
+
+  it('switches the active profile without losing the other', () => {
+    saveProviderProfiles({ profiles: [], activeId: null });
+    saveProvider({
+      mode: 'custom',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      model: 'a',
+      apiKey: '',
+    });
+    const first = loadProviderProfiles();
+    const second = {
+      ...first.profiles[0],
+      id: 'second',
+      name: 'Ollama',
+      baseUrl: 'http://host.docker.internal:11434/v1',
+      model: 'qwen',
+    };
+    upsertProviderProfile(second);
+    setActiveProviderProfile('second');
+    expect(loadProvider().baseUrl).toContain('host.docker.internal');
+    expect(loadProviderProfiles().profiles).toHaveLength(2);
+
+    removeProviderProfile('second');
+    expect(loadProviderProfiles().profiles).toHaveLength(1);
+    expect(loadProviderProfiles().activeId).toBe(first.profiles[0].id);
+  });
+
+  it('derives a readable name for the server and a local provider', () => {
+    expect(profileNameFor({ mode: 'server', baseUrl: '', model: '', apiKey: '' })).toBe(
+      'Server default',
+    );
+    expect(
+      profileNameFor({
+        mode: 'custom',
+        baseUrl: 'http://host.docker.internal:11434/v1',
+        model: '',
+        apiKey: '',
+      }),
+    ).toBe('host.docker.internal');
+    expect(
+      profileNameFor({ mode: 'custom', baseUrl: '', model: '', apiKey: '' }),
+    ).toBe('My provider');
+  });
+});
+
+describe('archived conversations', () => {
+  const usage = {
+    prompt: 10,
+    completion: 5,
+    cached: 0,
+    total: 15,
+    estimated: false,
+    turns: 1,
+    lastPrompt: 15,
+    lastModel: 'm',
+    byModel: {},
+  };
+  const chat = [
+    {
+      id: 'u1',
+      role: 'user' as const,
+      author: 'A',
+      text: 'Blink an LED',
+      ts: 1,
+      status: 'done' as const,
+      tools: [],
+    },
+  ];
+
+  beforeEach(() => {
+    clearChatThreads('p1');
+    clearChatThreads('p2');
+  });
+
+  it('titles a thread from the first prompt and lists newest first', () => {
+    expect(threadTitle(chat)).toBe('Blink an LED');
+    archiveChatThread('p1', chat, usage);
+    const threads = archiveChatThread(
+      'p1',
+      [{ ...chat[0], text: 'Second question' }],
+      usage,
+    );
+    expect(threads.map((thread) => thread.title)).toEqual([
+      'Second question',
+      'Blink an LED',
+    ]);
+    expect(listChatThreads('p2')).toEqual([]);
+  });
+
+  it('takes a thread out of the archive for loading', () => {
+    const [thread] = archiveChatThread('p1', chat, usage);
+    const taken = takeChatThread('p1', thread.id);
+    expect(taken?.messages[0].text).toBe('Blink an LED');
+    expect(listChatThreads('p1')).toEqual([]);
+    expect(takeChatThread('p1', thread.id)).toBeNull();
+  });
+
+  it('deletes a single thread', () => {
+    const [thread] = archiveChatThread('p1', chat, usage);
+    expect(deleteChatThread('p1', thread.id)).toEqual([]);
   });
 });

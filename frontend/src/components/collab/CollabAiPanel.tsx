@@ -1,15 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import {
+  archiveChatThread,
   clearChat,
   clearProviderKey,
   clearUsage,
+  deleteChatThread,
+  listChatThreads,
   loadChat,
   loadProvider,
+  loadProviderProfiles,
   loadUsage,
+  profileNameFor,
+  removeProviderProfile,
   saveChat,
   saveProvider,
+  saveUsage,
+  setActiveProviderProfile,
+  takeChatThread,
+  upsertProviderProfile,
+  type ChatThread,
 } from '../../ai/chatStore';
+import { compactChat } from '../../ai/compact';
 import { runAiTurn } from '../../ai/agent';
 import { fetchModels, getAiStatus } from '../../ai/provider';
 import { createModelLoader } from '../../ai/modelLoader';
@@ -28,6 +40,13 @@ import type {
 import { colorForName, getDisplayName } from '../../collab/identity';
 import { runEditorCommand } from '../../lib/editorCommands';
 import { useEditorStore } from '../../store/useEditorStore';
+import { useCollabStore } from '../../store/useCollabStore';
+import {
+  claimAiTurn,
+  heartbeatAiTurn,
+  readAiTurn,
+  releaseAiTurn,
+} from '../../collab/aiTurnLock';
 import { AiModelPicker } from './ai/AiModelPicker';
 import { TokenCounter } from './ai/TokenCounter';
 import { contextFill } from '../../ai/usageFormat';
@@ -90,6 +109,16 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [provider, setProvider] = useState<ProviderSettings>(() => loadProvider());
   const [draft, setDraft] = useState<ProviderSettings>(() => loadProvider());
+  const [profiles, setProfiles] = useState(() => loadProviderProfiles());
+  const [editingId, setEditingId] = useState<string | null>(() => profiles.activeId);
+  const [draftName, setDraftName] = useState(
+    () =>
+      profiles.profiles.find((profile) => profile.id === profiles.activeId)?.name ??
+      profileNameFor(loadProvider()),
+  );
+  const [testState, setTestState] = useState<string | null>(null);
+  const [threadsOpen, setThreadsOpen] = useState(false);
+  const [threads, setThreads] = useState<ChatThread[]>(() => listChatThreads(projectId));
   const [messages, setMessages] = useState<StoredChatMessage[]>(() => loadChat(projectId));
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -102,6 +131,10 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revertId, setRevertId] = useState<string | null>(null);
   const [revertNotice, setRevertNotice] = useState<string | null>(null);
+  const awareness = useCollabStore((state) => state.awareness);
+  const [remoteTurn, setRemoteTurn] = useState(() => readAiTurn(awareness));
+  const aiTurnTokenRef = useRef<string | null>(null);
+  const heartbeatRef = useRef<number | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -200,6 +233,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     messagesRef.current = loaded;
     setMessages(loaded);
     setUsage(loadUsage(projectId));
+    setThreads(listChatThreads(projectId));
   }, [projectId]);
 
   useEffect(() => {
@@ -231,6 +265,10 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         setPickerOpen(false);
         return;
       }
+      if (threadsOpen) {
+        setThreadsOpen(false);
+        return;
+      }
       if (settingsOpen) {
         setSettingsOpen(false);
         return;
@@ -239,11 +277,22 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, pickerOpen, settingsOpen, busy]);
+  }, [open, pickerOpen, threadsOpen, settingsOpen, busy]);
+
+  useEffect(() => {
+    if (!awareness) return;
+    const update = () => setRemoteTurn(readAiTurn(awareness));
+    update();
+    awareness.on('change', update);
+    return () => awareness.off('change', update);
+  }, [awareness]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      const awareness = useCollabStore.getState().awareness;
+      if (aiTurnTokenRef.current) releaseAiTurn(awareness, aiTurnTokenRef.current);
+      if (heartbeatRef.current !== null) window.clearInterval(heartbeatRef.current);
     };
   }, []);
 
@@ -252,6 +301,22 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     history: StoredChatMessage[],
     retry = false,
   ) => {
+    const token = claimAiTurn(awareness, getDisplayName() ?? 'Someone');
+    if (token === null) {
+      const other = readAiTurn(awareness);
+      setError(
+        `${other?.name ?? 'The other person'}'s AI is already working on this project. Wait for it to finish, then send again.`,
+      );
+      return;
+    }
+    aiTurnTokenRef.current = token;
+    if (heartbeatRef.current !== null) window.clearInterval(heartbeatRef.current);
+    if (token) {
+      heartbeatRef.current = window.setInterval(
+        () => heartbeatAiTurn(awareness, token),
+        15_000,
+      );
+    }
     const controller = new AbortController();
     abortRef.current = controller;
     setRevertId(null);
@@ -293,6 +358,14 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setUsage(loadUsage(projectId));
+      if (heartbeatRef.current !== null) {
+        window.clearInterval(heartbeatRef.current);
+        heartbeatRef.current = null;
+      }
+      if (aiTurnTokenRef.current) {
+        releaseAiTurn(awareness, aiTurnTokenRef.current);
+        aiTurnTokenRef.current = null;
+      }
       setBusy(false);
       const next = queuedRef.current;
       if (next && !controller.signal.aborted && !failed) {
@@ -305,7 +378,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
 
   const handleSend = () => {
     const text = prompt.trim();
-    if (!canSend(prompt, busy, modelResolved)) return;
+    if (!canSend(prompt, busy, modelResolved && !remoteTurn)) return;
     setPrompt('');
     setHistoryIndex(null);
     void sendPrompt(text, messagesRef.current);
@@ -373,6 +446,10 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
 
   const handleNewChat = () => {
     if (busy) return;
+    if (messages.length > 0) {
+      archiveChatThread(projectId, messagesRef.current, usage);
+      setThreads(listChatThreads(projectId));
+    }
     clearChat(projectId);
     clearUsage(projectId);
     setMessages([]);
@@ -380,6 +457,66 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     setRevertId(null);
     setRevertNotice(null);
     setError(null);
+  };
+
+  const openThreads = () => {
+    setThreads(listChatThreads(projectId));
+    setPickerOpen(false);
+    setSettingsOpen(false);
+    setThreadsOpen((value) => !value);
+  };
+
+  const openThread = (thread: ChatThread) => {
+    if (busy) return;
+    if (messages.length > 0) archiveChatThread(projectId, messagesRef.current, usage);
+    const taken = takeChatThread(projectId, thread.id);
+    if (!taken) return;
+    saveChat(projectId, taken.messages);
+    saveUsage(projectId, taken.usage);
+    messagesRef.current = taken.messages;
+    setMessages(taken.messages);
+    setUsage(taken.usage);
+    setThreads(listChatThreads(projectId));
+    setThreadsOpen(false);
+    setRevertId(null);
+    setRevertNotice(null);
+    setError(null);
+  };
+
+  const removeThread = (id: string) => {
+    setThreads(deleteChatThread(projectId, id));
+  };
+
+  const handleCompact = async () => {
+    if (busy || messages.length < 4) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    startedAtRef.current = Date.now();
+    setElapsed(0);
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await compactChat({
+        projectId,
+        provider,
+        messages: messagesRef.current,
+        signal: controller.signal,
+      });
+      if (result.ok) {
+        messagesRef.current = result.messages;
+        setMessages(result.messages);
+        setUsage(loadUsage(projectId));
+        setThreads(listChatThreads(projectId));
+        setThreadsOpen(false);
+        setRevertId(null);
+        setRevertNotice('Conversation compacted. The previous chat is in History.');
+      } else {
+        setError(result.error);
+      }
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setBusy(false);
+    }
   };
 
   const resetUsage = () => {
@@ -402,9 +539,99 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   };
 
   const openSettings = () => {
+    const fresh = loadProviderProfiles();
+    const active = fresh.profiles.find((profile) => profile.id === fresh.activeId);
+    setProfiles(fresh);
+    setEditingId(active?.id ?? null);
+    setDraftName(active?.name ?? profileNameFor(provider));
+    setTestState(null);
     setDraft(provider);
     setPickerOpen(false);
+    setThreadsOpen(false);
     setSettingsOpen(true);
+  };
+
+  const selectProfile = (id: string) => {
+    const profile = profiles.profiles.find((entry) => entry.id === id);
+    if (!profile) return;
+    setEditingId(profile.id);
+    setDraftName(profile.name);
+    setDraft({
+      mode: profile.mode,
+      baseUrl: profile.baseUrl,
+      model: profile.model,
+      apiKey: profile.apiKey,
+      supportsTools: profile.supportsTools ?? null,
+    });
+    setTestState(null);
+  };
+
+  const changeMode = (mode: 'server' | 'custom') => {
+    const next = { ...draft, mode };
+    setDraft(next);
+    if (
+      !draftName.trim() ||
+      ['Server default', 'My provider', 'New AI'].includes(draftName)
+    ) {
+      setDraftName(profileNameFor(next));
+    }
+  };
+
+  const changeBaseUrl = (baseUrl: string) => {
+    const next = { ...draft, baseUrl };
+    setDraft(next);
+    if (
+      !draftName.trim() ||
+      ['Server default', 'My provider', 'New AI'].includes(draftName)
+    ) {
+      setDraftName(profileNameFor(next));
+    }
+  };
+
+  const newProfile = () => {
+    setEditingId(null);
+    setDraftName('New AI');
+    setDraft({
+      mode: 'custom',
+      baseUrl: '',
+      model: '',
+      apiKey: '',
+      supportsTools: null,
+    });
+    setTestState(null);
+  };
+
+  const deleteProfile = () => {
+    if (!editingId) return;
+    removeProviderProfile(editingId);
+    const fresh = loadProviderProfiles();
+    setProfiles(fresh);
+    const active = fresh.profiles.find((profile) => profile.id === fresh.activeId);
+    if (active) {
+      setEditingId(active.id);
+      setDraftName(active.name);
+      setDraft({
+        mode: active.mode,
+        baseUrl: active.baseUrl,
+        model: active.model,
+        apiKey: active.apiKey,
+        supportsTools: active.supportsTools ?? null,
+      });
+    } else {
+      newProfile();
+    }
+  };
+
+  const testConnection = async () => {
+    setTestState('Connecting…');
+    try {
+      const list = await fetchModels(draft, { refresh: true });
+      setTestState(
+        `Connected · ${list.models.length} model${list.models.length === 1 ? '' : 's'}`,
+      );
+    } catch (err) {
+      setTestState(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const saveModel = (model: string, supportsTools: boolean | null) => {
@@ -419,10 +646,22 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const useManualModel = (model: string) => saveModel(model, null);
 
   const saveSettings = () => {
-    saveProvider(draft);
-    setProvider(draft);
+    const profile = {
+      ...draft,
+      id:
+        editingId ??
+        `profile-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: draftName.trim() || profileNameFor(draft),
+    };
+    upsertProviderProfile(profile);
+    setActiveProviderProfile(profile.id);
+    saveProvider(profile);
+    const fresh = loadProviderProfiles();
+    setProfiles(fresh);
+    setEditingId(profile.id);
+    setProvider(profile);
     setSettingsOpen(false);
-    if (draft.mode === 'custom' && !draft.model.trim()) setPickerOpen(true);
+    if (profile.mode === 'custom' && !profile.model.trim()) setPickerOpen(true);
   };
 
   const forgetKey = () => {
@@ -462,6 +701,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
             className="collab-ai-model-btn"
             onClick={() => {
               setSettingsOpen(false);
+              setThreadsOpen(false);
               setPickerOpen((value) => !value);
             }}
             disabled={busy}
@@ -475,6 +715,15 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
           <button type="button" onClick={() => void handleTidy()} disabled={busy} title="Tidy circuit">
             Tidy
           </button>
+          <button
+            type="button"
+            onClick={openThreads}
+            disabled={busy}
+            title="Chat history"
+            aria-label="Chat history"
+          >
+            ☰
+          </button>
           <button type="button" onClick={handleNewChat} disabled={busy} title="New chat">
             New
           </button>
@@ -486,6 +735,57 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
           </button>
         </div>
       </header>
+
+      {threadsOpen && !showSettings && (
+        <div className="collab-ai-threads" role="dialog" aria-label="Chat history">
+          <div className="collab-ai-picker-head">
+            <strong>Chats</strong>
+            <button type="button" onClick={() => setThreadsOpen(false)}>
+              Close
+            </button>
+          </div>
+          <button
+            type="button"
+            className="collab-ai-compact"
+            onClick={() => void handleCompact()}
+            disabled={busy || messages.length < 4}
+            title="Summarize this chat into a new one"
+          >
+            Compact this chat
+          </button>
+          <p className="collab-ai-hint">
+            Compacting summarizes the conversation into a new chat and keeps the old
+            one here. New also archives the current chat.
+          </p>
+          <div className="collab-ai-picker-list">
+            {threads.length === 0 && (
+              <p className="collab-ai-hint">No archived chats yet.</p>
+            )}
+            {threads.map((thread) => (
+              <div className="collab-ai-thread-row" key={thread.id}>
+                <button
+                  type="button"
+                  className="collab-ai-thread-open"
+                  onClick={() => openThread(thread)}
+                  disabled={busy}
+                >
+                  <span className="collab-ai-model-name">{thread.title}</span>
+                  <span className="collab-ai-model-meta">
+                    {thread.messages.length} messages
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeThread(thread.id)}
+                  title="Delete chat"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {pickerOpen && !showSettings && (
         <AiModelPicker
@@ -514,13 +814,61 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
             the project edits are shared with the other person.
           </p>
 
+          <div className="collab-ai-profiles">
+            <label>
+              Saved provider
+              <select
+                value={editingId ?? ''}
+                onChange={(event) => {
+                  if (event.target.value) selectProfile(event.target.value);
+                  else newProfile();
+                }}
+              >
+                <option value="">New provider</option>
+                {profiles.profiles.map((profile) => (
+                  <option value={profile.id} key={profile.id}>
+                    {profile.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Name
+              <input
+                type="text"
+                value={draftName}
+                onChange={(event) => setDraftName(event.target.value)}
+                placeholder="e.g. OpenCode Go"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <div className="collab-ai-actions">
+              <button
+                type="button"
+                onClick={() => void testConnection()}
+                disabled={testState === 'Connecting…'}
+              >
+                Test connection
+              </button>
+              <button
+                type="button"
+                onClick={deleteProfile}
+                disabled={!editingId}
+              >
+                Delete
+              </button>
+            </div>
+            {testState && <p className="collab-ai-hint">{testState}</p>}
+          </div>
+
           <label className="collab-ai-radio">
             <input
               type="radio"
               name="ai-mode"
               checked={draft.mode === 'server'}
               disabled={!status.enabled}
-              onChange={() => setDraft({ ...draft, mode: 'server' })}
+              onChange={() => changeMode('server')}
             />
             <span>
               Use this server&apos;s AI
@@ -533,7 +881,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
               type="radio"
               name="ai-mode"
               checked={draft.mode === 'custom'}
-              onChange={() => setDraft({ ...draft, mode: 'custom' })}
+              onChange={() => changeMode('custom')}
             />
             <span>Use my own AI</span>
           </label>
@@ -545,7 +893,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                 <input
                   type="url"
                   value={draft.baseUrl}
-                  onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
+                  onChange={(event) => changeBaseUrl(event.target.value)}
                   placeholder="https://openrouter.ai/api/v1"
                   autoComplete="off"
                   spellCheck={false}
@@ -605,6 +953,12 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
               );
             }}
           >
+            {remoteTurn && !busy && (
+              <p className="collab-ai-warn">
+                {remoteTurn.name}&apos;s AI is working on this project. Send becomes
+                available when it finishes.
+              </p>
+            )}
             {!modelResolved && (
               <p className="collab-ai-warn">
                 {needsCustomModel
@@ -654,7 +1008,11 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                           : colorForName(message.author || 'You'),
                     }}
                   />
-                  <span>{message.role === 'assistant' ? 'Velxio AI' : message.author || 'You'}</span>
+                  <span>
+                    {message.role === 'assistant'
+                      ? message.author || 'Velxio AI'
+                      : message.author || 'You'}
+                  </span>
                   {message.status === 'error' && (
                     <span className="collab-ai-status is-error">error</span>
                   )}
@@ -825,7 +1183,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                   type="button"
                   className="is-primary"
                   onClick={() => void handleSend()}
-                  disabled={!canSend(prompt, busy, modelResolved)}
+                  disabled={!canSend(prompt, busy, modelResolved && !remoteTurn)}
                 >
                   Send
                 </button>

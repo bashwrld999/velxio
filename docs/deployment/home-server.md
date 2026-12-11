@@ -200,6 +200,26 @@ edited an item since, that item is kept and the drawer reports it, so a revert
 never overwrites a concurrent edit. Journals are local to the browser and
 capped; a turn whose journal is too large simply does not offer Revert.
 
+The agent can prove behaviour instead of eyeballing the log: `expect_serial`
+waits for a piece of serial text (or a regex) and reports whether it appeared,
+and `read_pins` samples digital pin levels during a run. The completion gate
+asks for one of those after a run, so “it works” is backed by a measured result.
+
+Only one AI turn runs per project. The active turn is claimed in Yjs awareness
+and refreshed every 15 seconds; the other person sees “Alice's AI is working”
+and Send waits. A tab that crashes releases the claim after 60 seconds.
+
+**Saved providers:** ⚙ keeps a named profile per endpoint (OpenCode Go,
+OpenRouter, Ollama, the server default). Switching profiles restores that
+provider's model, and **Test connection** asks its `/models` endpoint before
+you send a prompt.
+
+**Chats:** the ☰ button lists archived conversations. **New** archives the
+current chat instead of deleting it; opening an archived chat swaps it back
+in. **Compact** asks the model to summarize the conversation, archives the old
+one, and starts a new chat with the summary as context — use it instead of
+losing a long build to the context limit.
+
 Common base URLs:
 
 | Provider | Base URL | Notes |

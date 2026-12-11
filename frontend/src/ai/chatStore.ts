@@ -6,10 +6,17 @@
  * beside it so "bring your own AI" survives a reload.
  */
 
-import type { ProviderSettings, StoredChatMessage, Usage } from './types';
+import type {
+  ProviderProfile,
+  ProviderProfilesState,
+  ProviderSettings,
+  StoredChatMessage,
+  Usage,
+} from './types';
 
 export const CHAT_KEEP = 100;
 export const PROVIDER_KEY = 'velxio.ai.provider.v1';
+export const PROFILES_KEY = 'velxio.ai.providers.v1';
 
 const memory = new Map<string, string>();
 
@@ -129,6 +136,15 @@ export function getSessionId(projectId: string): string {
   return generated;
 }
 
+export interface ChatThread {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  messages: StoredChatMessage[];
+  usage: UsageRecord;
+}
+
 export interface UsageRecord extends Usage {
   /** Completed turns that reported or estimated tokens. */
   turns: number;
@@ -232,15 +248,34 @@ export function clearUsage(projectId: string): void {
   remove(usageKey(projectId));
 }
 
-const DEFAULT_PROVIDER: ProviderSettings = {
-  mode: 'server',
-  baseUrl: '',
-  model: '',
-  apiKey: '',
-  supportsTools: null,
-};
+export function profileNameFor(settings: ProviderSettings): string {
+  if (settings.mode === 'server') return 'Server default';
+  const base = settings.baseUrl.trim();
+  if (!base) return 'My provider';
+  try {
+    return new URL(base).hostname.replace(/^www\./, '') || 'My provider';
+  } catch {
+    return 'My provider';
+  }
+}
 
-export function loadProvider(): ProviderSettings {
+function normaliseProfile(value: unknown): ProviderProfile | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<ProviderProfile>;
+  if (typeof raw.id !== 'string' || !raw.id) return null;
+  return {
+    id: raw.id,
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'My provider',
+    mode: raw.mode === 'custom' ? 'custom' : 'server',
+    baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : '',
+    model: typeof raw.model === 'string' ? raw.model : '',
+    apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
+    supportsTools:
+      typeof raw.supportsTools === 'boolean' ? raw.supportsTools : null,
+  };
+}
+
+function legacyProvider(): ProviderSettings {
   const raw = read(PROVIDER_KEY);
   if (!raw) return { ...DEFAULT_PROVIDER };
   try {
@@ -258,17 +293,203 @@ export function loadProvider(): ProviderSettings {
   }
 }
 
+export function loadProviderProfiles(): ProviderProfilesState {
+  const raw = read(PROFILES_KEY);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as { profiles?: unknown; activeId?: unknown };
+      const profiles = Array.isArray(parsed.profiles)
+        ? parsed.profiles.map(normaliseProfile).filter((p): p is ProviderProfile => p !== null)
+        : [];
+      const activeId =
+        typeof parsed.activeId === 'string' &&
+        profiles.some((profile) => profile.id === parsed.activeId)
+          ? parsed.activeId
+          : profiles[0]?.id ?? null;
+      return { profiles, activeId };
+    } catch {
+      // fall through to migration
+    }
+  }
+
+  const legacy = legacyProvider();
+  const profile: ProviderProfile = {
+    ...legacy,
+    id: 'profile-default',
+    name: profileNameFor(legacy),
+  };
+  const state = { profiles: [profile], activeId: profile.id };
+  write(PROFILES_KEY, JSON.stringify(state));
+  return state;
+}
+
+export function saveProviderProfiles(state: ProviderProfilesState): void {
+  write(PROFILES_KEY, JSON.stringify(state));
+}
+
+export function upsertProviderProfile(profile: ProviderProfile): void {
+  const state = loadProviderProfiles();
+  const index = state.profiles.findIndex((entry) => entry.id === profile.id);
+  const profiles =
+    index === -1
+      ? [...state.profiles, profile]
+      : state.profiles.map((entry) => (entry.id === profile.id ? profile : entry));
+  saveProviderProfiles({ profiles, activeId: state.activeId ?? profile.id });
+}
+
+export function setActiveProviderProfile(id: string): void {
+  const state = loadProviderProfiles();
+  if (!state.profiles.some((profile) => profile.id === id)) return;
+  saveProviderProfiles({ ...state, activeId: id });
+}
+
+export function removeProviderProfile(id: string): void {
+  const state = loadProviderProfiles();
+  const profiles = state.profiles.filter((profile) => profile.id !== id);
+  const activeId =
+    state.activeId === id ? profiles[0]?.id ?? null : state.activeId;
+  saveProviderProfiles({ profiles, activeId });
+}
+
+const DEFAULT_PROVIDER: ProviderSettings = {
+  mode: 'server',
+  baseUrl: '',
+  model: '',
+  apiKey: '',
+  supportsTools: null,
+};
+
+export function loadProvider(): ProviderSettings {
+  const state = loadProviderProfiles();
+  const active = state.profiles.find((profile) => profile.id === state.activeId);
+  if (active) {
+    return {
+      mode: active.mode,
+      baseUrl: active.baseUrl,
+      model: active.model,
+      apiKey: active.apiKey,
+      supportsTools: active.supportsTools ?? null,
+    };
+  }
+  return legacyProvider();
+}
+
 export function saveProvider(settings: ProviderSettings): void {
-  write(
-    PROVIDER_KEY,
-    JSON.stringify({
-      ...settings,
-      supportsTools:
-        typeof settings.supportsTools === 'boolean' ? settings.supportsTools : null,
-    }),
-  );
+  const normalised: ProviderSettings = {
+    ...settings,
+    supportsTools:
+      typeof settings.supportsTools === 'boolean' ? settings.supportsTools : null,
+  };
+  write(PROVIDER_KEY, JSON.stringify(normalised));
+  const state = loadProviderProfiles();
+  const active = state.profiles.find((profile) => profile.id === state.activeId);
+  if (active) {
+    upsertProviderProfile({ ...active, ...normalised });
+  } else {
+    const profile: ProviderProfile = {
+      ...normalised,
+      id: `profile-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: profileNameFor(normalised),
+    };
+    upsertProviderProfile(profile);
+  }
 }
 
 export function clearProviderKey(): void {
   saveProvider({ ...loadProvider(), apiKey: '' });
+}
+
+// ── Archived conversations ─────────────────────────────────────────────────
+
+const MAX_THREADS = 20;
+const MAX_THREADS_BYTES = 2_000_000;
+
+export function threadsKey(projectId: string): string {
+  return `velxio.ai.threads.${projectId}.v1`;
+}
+
+function isThread(value: unknown): value is ChatThread {
+  if (!value || typeof value !== 'object') return false;
+  const raw = value as Partial<ChatThread>;
+  return (
+    typeof raw.id === 'string' &&
+    typeof raw.title === 'string' &&
+    Array.isArray(raw.messages)
+  );
+}
+
+export function listChatThreads(projectId: string): ChatThread[] {
+  const raw = read(threadsKey(projectId));
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isThread);
+  } catch {
+    return [];
+  }
+}
+
+function saveChatThreads(projectId: string, threads: ChatThread[]): void {
+  let kept = threads.slice(0, MAX_THREADS);
+  while (kept.length > 1 && JSON.stringify(kept).length > MAX_THREADS_BYTES) {
+    kept = kept.slice(0, -1);
+  }
+  write(threadsKey(projectId), JSON.stringify(kept));
+}
+
+export function threadTitle(messages: StoredChatMessage[]): string {
+  const first = messages.find(
+    (message) => message.role === 'user' && message.text.trim(),
+  );
+  const text = first?.text.trim().replace(/\s+/g, ' ') ?? '';
+  return text ? (text.length > 60 ? `${text.slice(0, 57)}…` : text) : 'Unnamed chat';
+}
+
+/** Copy the active conversation into the archive, newest first. */
+export function archiveChatThread(
+  projectId: string,
+  messages: StoredChatMessage[],
+  usage: UsageRecord,
+): ChatThread[] {
+  const existing = listChatThreads(projectId);
+  if (messages.length === 0) return existing;
+  const now = Date.now();
+  const thread: ChatThread = {
+    id: `thread-${now}-${Math.random().toString(36).slice(2, 8)}`,
+    title: threadTitle(messages),
+    createdAt: now,
+    updatedAt: now,
+    messages,
+    usage,
+  };
+  const next = [thread, ...existing].slice(0, MAX_THREADS);
+  saveChatThreads(projectId, next);
+  return next;
+}
+
+export function deleteChatThread(projectId: string, id: string): ChatThread[] {
+  const next = listChatThreads(projectId).filter((thread) => thread.id !== id);
+  saveChatThreads(projectId, next);
+  return next;
+}
+
+/** Remove a thread from the archive and return it, for loading into the panel. */
+export function takeChatThread(projectId: string, id: string): ChatThread | null {
+  const threads = listChatThreads(projectId);
+  const thread = threads.find((entry) => entry.id === id) ?? null;
+  if (!thread) return null;
+  saveChatThreads(
+    projectId,
+    threads.filter((entry) => entry.id !== id),
+  );
+  return thread;
+}
+
+export function clearChatThreads(projectId: string): void {
+  remove(threadsKey(projectId));
+}
+
+export function saveUsage(projectId: string, record: UsageRecord): void {
+  write(usageKey(projectId), JSON.stringify(record));
 }

@@ -34,6 +34,7 @@ describe('canRetry', () => {
     expect(canRetry(message())).toBe(true);
     expect(canRetry(message({ status: 'error' }))).toBe(true);
     expect(canRetry(message({ status: 'stopped', mutated: false }))).toBe(true);
+    expect(canRetry(message({ author: 'Conversation summary' }))).toBe(false);
   });
 
   it('allows retry again after the turn was reverted', () => {
