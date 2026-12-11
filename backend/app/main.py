@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import compile, compile_chip, compile_rom, flash, intellisense, libraries, micropython_libs
+from app.ai.routes import router as ai_router
 from app.core.config import settings
 from app.core.hooks import run_lifespan_startup
 from app.core.hooks import health_detail, health_probe
@@ -210,6 +211,11 @@ else:
             status_code=503,
             content={"detail": "Collaboration is disabled on this server."},
         )
+
+# AI provider proxy for the per-person assistant panels. Always mounted; it
+# answers 503 until a provider is configured, and a panel can still send its
+# own provider. The frontend controls whether the UI is shown.
+app.include_router(ai_router, prefix="/api/ai", tags=["ai"])
 
 # Auth / projects / admin / metrics routers used to be wired up here, gated
 # on the auth/DB stack being importable. Phase 2 of the OSS split moved
