@@ -31,6 +31,65 @@ export function boxesOverlap(a: Box, b: Box, gap: number): boolean {
   );
 }
 
+interface ConnectivityNode {
+  id: string;
+}
+
+interface ConnectivityWire {
+  start: { componentId: string };
+  end: { componentId: string };
+}
+
+/**
+ * Order parts by the circuit graph, starting at the boards. A chain that is
+ * electrically board → resistor → LED → GND is laid out in that order, so
+ * the wires flow outward instead of doubling back to a part added earlier.
+ */
+export function orderByConnectivity<T extends ConnectivityNode>(
+  components: T[],
+  boardIds: string[],
+  wires: ConnectivityWire[],
+): T[] {
+  const adjacency = new Map<string, Set<string>>();
+  const setFor = (id: string): Set<string> => {
+    let set = adjacency.get(id);
+    if (!set) {
+      set = new Set<string>();
+      adjacency.set(id, set);
+    }
+    return set;
+  };
+  const connect = (a: string, b: string) => {
+    if (!a || !b || a === b) return;
+    setFor(a).add(b);
+    setFor(b).add(a);
+  };
+  for (const wire of wires) {
+    connect(wire.start.componentId, wire.end.componentId);
+  }
+
+  const byId = new Map(components.map((component) => [component.id, component]));
+  const ordered: T[] = [];
+  const visited = new Set<string>();
+  const queue: string[] = [...boardIds];
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const neighbor of adjacency.get(id) ?? []) {
+      if (visited.has(neighbor)) continue;
+      visited.add(neighbor);
+      const component = byId.get(neighbor);
+      if (component) ordered.push(component);
+      queue.push(neighbor);
+    }
+  }
+
+  for (const component of components) {
+    if (!visited.has(component.id)) ordered.push(component);
+  }
+  return ordered;
+}
+
 /**
  * First free cell scanning columns right of `start`, then rows downward.
  * Used when adding one part: existing parts and boards are hard obstacles.
@@ -71,18 +130,19 @@ export function computeTidyLayout(
   const positions = new Map<string, { x: number; y: number }>();
   if (items.length === 0) return positions;
 
-  const cellW = Math.max(120, ...items.map((item) => item.w)) + 32;
-  const cellH = Math.max(100, ...items.map((item) => item.h)) + 32;
-  const columns = items.length <= 1 ? 1 : items.length <= 8 ? 2 : 3;
-  const startX = area ? area.left + area.w + 48 : 40;
+  const cellW = Math.max(120, ...items.map((item) => item.w)) + 24;
+  const cellH = Math.max(100, ...items.map((item) => item.h)) + 24;
+  const columns =
+    items.length <= 1 ? 1 : items.length <= 4 ? items.length : items.length <= 8 ? 2 : 3;
+  const startX = area ? area.left + area.w + 32 : 40;
   const startY = area ? area.top : 40;
 
   items.forEach((item, index) => {
     const col = index % columns;
     const row = Math.floor(index / columns);
     positions.set(item.id, {
-      x: Math.round(startX + col * cellW),
-      y: Math.round(startY + row * cellH),
+      x: Math.round(startX + col * cellW + (cellW - item.w) / 2),
+      y: Math.round(startY + row * cellH + (cellH - item.h) / 2),
     });
   });
   return positions;

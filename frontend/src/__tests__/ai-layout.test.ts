@@ -3,6 +3,7 @@ import {
   boxesOverlap,
   computeTidyLayout,
   findFreeCell,
+  orderByConnectivity,
   unionBoxes,
 } from '../ai/tools/layout';
 
@@ -38,6 +39,19 @@ describe('layout', () => {
         expect(boxesOverlap(boxes[i], boxes[j], 0)).toBe(false);
       }
     }
+  });
+
+  it('orders a chain from the board outward', () => {
+    const parts = [{ id: 'led' }, { id: 'resistor' }];
+    const wires = [
+      { start: { componentId: 'uno' }, end: { componentId: 'resistor' } },
+      { start: { componentId: 'resistor' }, end: { componentId: 'led' } },
+      { start: { componentId: 'led' }, end: { componentId: 'uno' } },
+    ];
+    expect(orderByConnectivity(parts, ['uno'], wires).map((part) => part.id)).toEqual([
+      'resistor',
+      'led',
+    ]);
   });
 
   it('skips occupied cells when adding one part', () => {

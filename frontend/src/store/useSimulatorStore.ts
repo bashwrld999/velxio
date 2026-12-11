@@ -5975,7 +5975,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             // boards repel the route instead of letting a cable cross them.
             ...state.boards.map((board) => {
               const box = boardBox(board);
-              return { x: box.left, y: box.top, w: box.w, h: box.h };
+              // Keep wires off the board's header/edge, not just outside its
+              // footprint: a cable hugging the pin labels reads as a mess.
+              const margin = 16;
+              return {
+                x: box.left - margin,
+                y: box.top - margin,
+                w: box.w + margin * 2,
+                h: box.h + margin * 2,
+              };
             }),
           ];
           const routed = routeAroundObstacles(

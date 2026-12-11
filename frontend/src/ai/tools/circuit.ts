@@ -37,6 +37,7 @@ import { isBreadboard } from '../../utils/breadboardNets';
 import {
   computeTidyLayout,
   findFreeCell,
+  orderByConnectivity,
   unionBoxes,
   type Box,
 } from './layout';
@@ -153,7 +154,7 @@ function nextFreeSpot(size = { w: 120, h: 120 }): { x: number; y: number } {
   const parts = state.components.map((component) => measureComponentBox(component));
   const area = unionBoxes(boards);
   const start = area
-    ? { x: Math.round(area.left + area.w + 48), y: Math.round(area.top) }
+    ? { x: Math.round(area.left + area.w + 32), y: Math.round(area.top) }
     : { x: 40, y: 40 };
   return findFreeCell([...boards, ...parts], size, start);
 }
@@ -399,8 +400,13 @@ export const circuitTools: AgentTool[] = [
         return ok(JSON.stringify({ moved: 0 }), 'nothing to tidy');
       }
       const area = unionBoxes(state.boards.map((board) => boardBox(board)));
+      const ordered = orderByConnectivity(
+        movable,
+        state.boards.map((board) => board.id),
+        state.wires,
+      );
       const positions = computeTidyLayout(
-        movable.map((component) => {
+        ordered.map((component) => {
           const box = measureComponentBox(component);
           return { id: component.id, w: box.w, h: box.h };
         }),
@@ -558,7 +564,13 @@ export const circuitTools: AgentTool[] = [
       const endPoint = { x: end.x, y: end.y };
       const boardObstacles = state.boards.map((board) => {
         const box = boardBox(board);
-        return { x: box.left, y: box.top, w: box.w, h: box.h };
+        const margin = 16;
+        return {
+          x: box.left - margin,
+          y: box.top - margin,
+          w: box.w + margin * 2,
+          h: box.h + margin * 2,
+        };
       });
       const routed = routeAroundObstacles(
         startPoint,
