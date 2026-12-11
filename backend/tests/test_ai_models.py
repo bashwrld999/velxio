@@ -278,3 +278,83 @@ def test_chat_adds_stream_options_and_retries_without_it(monkeypatch):
     assert len(seen) == 2
     assert seen[0]["stream_options"] == {"include_usage": True}
     assert "stream_options" not in seen[1]
+
+
+def test_chat_accepts_a_cached_vertex_style_model_id(monkeypatch):
+    server_env(monkeypatch)
+    chat_body = {}
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "claude-3-5-sonnet@20240620"}]},
+            )
+        chat_body.update(json.loads(request.content))
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    assert client.post("/api/ai/models", json={}).status_code == 200
+    response = client.post(
+        "/api/ai/chat",
+        json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "model": "claude-3-5-sonnet@20240620",
+        },
+    )
+    assert response.status_code == 200
+    assert chat_body["model"] == "claude-3-5-sonnet@20240620"
+
+
+def test_chat_default_is_not_pattern_checked(monkeypatch):
+    monkeypatch.setenv("VELXIO_AI_BASE_URL", "https://provider.test/v1")
+    monkeypatch.setenv("VELXIO_AI_MODEL", "claude-3-5-sonnet@20240620")
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/chat", json={"messages": [{"role": "user", "content": "hi"}]}
+    )
+    assert response.status_code == 200
+    assert seen["model"] == "claude-3-5-sonnet@20240620"
+
+
+def test_models_ignores_the_server_allowlist_for_a_custom_provider(monkeypatch):
+    monkeypatch.setenv("VELXIO_AI_MODELS", "server-only")
+
+    def handler(request):
+        return httpx.Response(200, json={"data": [{"id": "my-model"}]})
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/models",
+        json={"provider": {"base_url": "https://mine.test/v1", "api_key": "k"}},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["restricted"] is False
+    assert [model["id"] for model in body["models"]] == ["my-model"]
+
+
+def test_models_cache_is_capped(monkeypatch):
+    monkeypatch.setenv("VELXIO_AI_REQUESTS_PER_MINUTE", "100")
+
+    def handler(request):
+        return httpx.Response(200, json={"data": [{"id": "m"}]})
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    for index in range(40):
+        response = client.post(
+            "/api/ai/models",
+            json={"provider": {"base_url": f"https://provider-{index}.test/v1"}},
+        )
+        assert response.status_code == 200
+    assert len(ai_routes._models_cache) <= ai_routes._MODELS_CACHE_LIMIT

@@ -51,6 +51,7 @@ _models_cache: dict[
 ] = {}
 _MODELS_TTL = 300.0
 _MODELS_ERROR_TTL = 30.0
+_MODELS_CACHE_LIMIT = 32
 _MAX_MODELS = 500
 
 _LOCAL_HTTP_HOSTS = {"localhost", "127.0.0.1", "host.docker.internal"}
@@ -203,6 +204,19 @@ def _cache_key(base_url: str, api_key: str) -> tuple[str, str]:
     return base_url, hashlib.sha256(api_key.encode()).hexdigest()[:16]
 
 
+def _cache_set(
+    key: tuple[str, str],
+    value: tuple[float, list[dict[str, Any]] | None, str | None],
+) -> None:
+    now = time.monotonic()
+    for stale in [item for item, entry in _models_cache.items() if entry[0] <= now]:
+        _models_cache.pop(stale, None)
+    _models_cache[key] = value
+    while len(_models_cache) > _MODELS_CACHE_LIMIT:
+        oldest = min(_models_cache, key=lambda item: _models_cache[item][0])
+        _models_cache.pop(oldest, None)
+
+
 _MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$")
 
 
@@ -224,23 +238,30 @@ def _choose_model(
     if requested is None or not requested.strip():
         return default
     requested = requested.strip()
-    if not _MODEL_ID_RE.fullmatch(requested):
-        raise HTTPException(status_code=422, detail="That model id is not valid.")
+    if requested == default:
+        return default
 
     allow = model_allowlist()
     if allow:
-        if requested != default and requested not in allow:
+        if requested not in allow:
             raise HTTPException(
                 status_code=422, detail="That model is not allowed on this server."
             )
         return requested
 
     cached = _cached_model_ids(base_url, api_key)
-    if cached is not None and requested not in cached:
-        raise HTTPException(
-            status_code=422,
-            detail="That model is not available for this provider.",
-        )
+    if cached is not None:
+        if requested not in cached:
+            raise HTTPException(
+                status_code=422,
+                detail="That model is not available for this provider.",
+            )
+        return requested
+
+    # No live list to check against: keep the id conservative, but a provider's
+    # own catalogue (e.g. Vertex's `model@version`) is accepted once listed.
+    if not _MODEL_ID_RE.fullmatch(requested):
+        raise HTTPException(status_code=422, detail="That model id is not valid.")
     return requested
 
 
@@ -370,19 +391,19 @@ async def _fetch_models(
                 f"The provider returned {response.status_code}: "
                 f"{response.text[:500]}"
             )
-            _models_cache[key] = (now + _MODELS_ERROR_TTL, None, message)
+            _cache_set(key, (now + _MODELS_ERROR_TTL, None, message))
             raise HTTPException(status_code=502, detail=message)
         models = normalize_models(response.json())
     except HTTPException:
         raise
     except Exception as exc:  # pragma: no cover - network failure path
         message = f"The AI provider could not be reached: {exc}"
-        _models_cache[key] = (now + _MODELS_ERROR_TTL, None, message)
+        _cache_set(key, (now + _MODELS_ERROR_TTL, None, message))
         raise HTTPException(status_code=502, detail=message)
     finally:
         await client.aclose()
 
-    _models_cache[key] = (now + _MODELS_TTL, models, None)
+    _cache_set(key, (now + _MODELS_TTL, models, None))
     return models
 
 
@@ -443,7 +464,9 @@ async def ai_models(request: Request, body: ModelsRequest) -> dict[str, Any]:
     base_url, api_key = _target(body.provider)
     _check_rate(_client_ip(request), current_limits()[3])
 
-    allow = model_allowlist()
+    # The allowlist is the host's server-provider budget; a custom provider is
+    # the caller's own key and lists whatever it can use.
+    allow = model_allowlist() if body.provider is None else []
     try:
         models = await _fetch_models(base_url, api_key, body.refresh)
     except HTTPException:
