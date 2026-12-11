@@ -71,10 +71,10 @@ export function computeTidyLayout(
   const positions = new Map<string, { x: number; y: number }>();
   if (items.length === 0) return positions;
 
-  const cellW = Math.max(120, ...items.map((item) => item.w)) + 40;
-  const cellH = Math.max(100, ...items.map((item) => item.h)) + 40;
-  const columns = items.length <= 3 ? 1 : items.length <= 8 ? 2 : 3;
-  const startX = area ? area.left + area.w + 60 : 40;
+  const cellW = Math.max(120, ...items.map((item) => item.w)) + 32;
+  const cellH = Math.max(100, ...items.map((item) => item.h)) + 32;
+  const columns = items.length <= 1 ? 1 : items.length <= 8 ? 2 : 3;
+  const startX = area ? area.left + area.w + 48 : 40;
   const startY = area ? area.top : 40;
 
   items.forEach((item, index) => {

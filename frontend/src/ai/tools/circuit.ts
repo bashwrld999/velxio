@@ -153,7 +153,7 @@ function nextFreeSpot(size = { w: 120, h: 120 }): { x: number; y: number } {
   const parts = state.components.map((component) => measureComponentBox(component));
   const area = unionBoxes(boards);
   const start = area
-    ? { x: Math.round(area.left + area.w + 60), y: Math.round(area.top) }
+    ? { x: Math.round(area.left + area.w + 48), y: Math.round(area.top) }
     : { x: 40, y: 40 };
   return findFreeCell([...boards, ...parts], size, start);
 }
@@ -176,6 +176,36 @@ function endpointFor(componentId: string, pinName: string): WireEndpoint | null 
     rotation,
   );
   return position ? { componentId, pinName, ...position } : null;
+}
+
+/** All GND pins are electrically the same; use the one nearest the other end
+ *  so the ground wire does not loop across the board. */
+function nearestGroundPin(
+  board: BoardInstance,
+  endpoint: WireEndpoint,
+  target: WireEndpoint,
+): WireEndpoint {
+  if (!endpoint.pinName.startsWith('GND')) return endpoint;
+  if (typeof document === 'undefined') return endpoint;
+  const info = readPinInfo(document.getElementById(board.id));
+  if (!info) return endpoint;
+  const names = info
+    .map((pin) => pin.name)
+    .filter((name) => name === 'GND' || name.startsWith('GND.'));
+  if (names.length <= 1) return endpoint;
+
+  let best = endpoint;
+  let bestDistance = Math.hypot(endpoint.x - target.x, endpoint.y - target.y);
+  for (const name of names) {
+    const position = boardPinPosition(board, name);
+    if (!position) continue;
+    const distance = Math.hypot(position.x - target.x, position.y - target.y);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = { componentId: board.id, pinName: name, ...position };
+    }
+  }
+  return best;
 }
 
 function knownIds(): string {
@@ -507,25 +537,39 @@ export const circuitTools: AgentTool[] = [
       const stopped = stoppedOrError();
       if (stopped) return stopped;
       const state = useSimulatorStore.getState();
-      const start = endpointFor(fromComponent, fromPin);
+      let start = endpointFor(fromComponent, fromPin);
       if (!start) {
         return fail(
           `Could not resolve ${fromComponent}:${fromPin}. Known ids: ${knownIds()}. Check the pin name with read_circuit.`,
         );
       }
-      const end = endpointFor(toComponent, toPin);
+      let end = endpointFor(toComponent, toPin);
       if (!end) {
         return fail(
           `Could not resolve ${toComponent}:${toPin}. Known ids: ${knownIds()}. Check the pin name with read_circuit.`,
         );
       }
+      const startBoard = state.boards.find((board) => board.id === start.componentId);
+      if (startBoard) start = nearestGroundPin(startBoard, start, end);
+      const endBoard = state.boards.find((board) => board.id === end.componentId);
+      if (endBoard) end = nearestGroundPin(endBoard, end, start);
 
       const startPoint = { x: start.x, y: start.y };
       const endPoint = { x: end.x, y: end.y };
+      const boardObstacles = state.boards.map((board) => {
+        const box = boardBox(board);
+        return { x: box.left, y: box.top, w: box.w, h: box.h };
+      });
       const routed = routeAroundObstacles(
         startPoint,
         endPoint,
-        collectComponentObstacles(state.components, [start.componentId, end.componentId]),
+        [
+          ...boardObstacles,
+          ...collectComponentObstacles(state.components, [
+            start.componentId,
+            end.componentId,
+          ]),
+        ],
         collectWireSegments(state.wires),
       );
       const elbow = previewElbow(startPoint, endPoint.x, endPoint.y);
@@ -544,8 +588,12 @@ export const circuitTools: AgentTool[] = [
       state.addWire(wire);
       state.recalculateAllWirePositions();
       return ok(
-        JSON.stringify({ wire_id: wire.id, from: `${fromComponent}:${fromPin}`, to: `${toComponent}:${toPin}` }),
-        `connected ${fromPin} → ${toPin}`,
+        JSON.stringify({
+          wire_id: wire.id,
+          from: `${fromComponent}:${start.pinName}`,
+          to: `${toComponent}:${end.pinName}`,
+        }),
+        `connected ${start.pinName} → ${end.pinName}`,
       );
     },
   },

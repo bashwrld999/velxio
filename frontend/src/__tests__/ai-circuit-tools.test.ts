@@ -157,7 +157,7 @@ describe('circuit tools', () => {
       expect.objectContaining({
         metadataId: 'led',
         properties: { color: 'red' },
-        x: 180,
+        x: 168,
         y: 0,
       }),
     );

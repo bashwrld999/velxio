@@ -5968,7 +5968,16 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // carves an exit from the pin through its box and keeps the rest
           // of the body blocked. Left out, routes ran along a resistor over
           // its bands and across a meter's face (velxio/velxio-prod#268).
-          const rects = rectsById.map((r) => r.rect);
+          const rects = [
+            ...rectsById.map((r) => r.rect),
+            // Boards are obstacles too. The router carves the endpoint board's
+            // escape corridor, so a pin can still leave its own board; other
+            // boards repel the route instead of letting a cable cross them.
+            ...state.boards.map((board) => {
+              const box = boardBox(board);
+              return { x: box.left, y: box.top, w: box.w, h: box.h };
+            }),
+          ];
           const routed = routeAroundObstacles(
             { x: wire.start.x, y: wire.start.y },
             { x: wire.end.x, y: wire.end.y },

@@ -16,6 +16,7 @@ import type {
   StoredChatMessage,
 } from '../../ai/types';
 import { colorForName, getDisplayName } from '../../collab/identity';
+import { runEditorCommand } from '../../lib/editorCommands';
 import { useEditorStore } from '../../store/useEditorStore';
 import './CollabAiPanel.css';
 
@@ -92,6 +93,13 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     } catch {
       // private mode: the drawer still works, it just opens next time too
     }
+  }, [open]);
+
+  useEffect(() => {
+    // Opening uses the space left of the drawer; closing widens the canvas
+    // again. Re-fit either way so the circuit stays centered and visible.
+    const timer = window.setTimeout(() => runEditorCommand('view.fit'), 250);
+    return () => window.clearTimeout(timer);
   }, [open]);
 
   useEffect(() => {
