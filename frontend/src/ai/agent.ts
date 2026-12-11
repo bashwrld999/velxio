@@ -35,6 +35,23 @@ export interface RunTurnOptions {
 
 const MAX_STEPS = 30;
 const FLUSH_MS = 80;
+const MAX_GATE_NUDGES = 2;
+
+/** Tools that change the circuit. A turn that used one must end with a
+ *  passing wiring audit and a compile before it can stop. */
+const CIRCUIT_MUTATIONS = new Set([
+  'add_board',
+  'add_component',
+  'build_circuit',
+  'remove_component',
+  'set_component_property',
+  'connect_pins',
+  'remove_wire',
+]);
+
+/** Tools that change source files; a turn that used one should compile when
+ *  a board exists. */
+const FILE_MUTATIONS = new Set(['write_file', 'edit_file', 'delete_file']);
 
 function newId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -88,6 +105,62 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
         }
       : undefined;
 
+  let circuitChanged = false;
+  let filesChanged = false;
+  let compiledSinceChange = false;
+  let verifiedSinceChange = false;
+  let lastCompileError: string | null = null;
+  let gateNudges = 0;
+
+  const parse = (value: string): Record<string, unknown> | null => {
+    try {
+      const data = JSON.parse(value);
+      return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /** The live canvas is the source of truth: refuse to let the model stop
+   *  after a partial build, whatever its prose claims. Mirrors the stage gate
+   *  in CircuitMuse's chat service. */
+  const completionNudge = async (): Promise<string | null> => {
+    const ctx = { doc: options.doc, groupId: options.groupId };
+    if (circuitChanged) {
+      const wiring = await execute('check_wiring', '{}', ctx);
+      if (wiring.ok) {
+        const report = parse(wiring.content);
+        if (report?.complete === false) {
+          const actions = Array.isArray(report.next_actions)
+            ? report.next_actions.join(' ')
+            : 'Call check_wiring for the full list.';
+          return `The circuit is not finished. ${actions} Wire every listed pin, then compile.`;
+        }
+      }
+    }
+
+    if (!circuitChanged && !filesChanged) return null;
+    if (compiledSinceChange) {
+      if (circuitChanged && !verifiedSinceChange) {
+        return 'The firmware compiled. Call verify_circuit and fix any electrical errors before reporting completion.';
+      }
+      return null;
+    }
+
+    const snapshot = await execute('read_circuit', '{}', ctx);
+    if (!snapshot.ok) return null;
+    const data = parse(snapshot.content);
+    const boards = Array.isArray(data?.boards) ? data.boards : [];
+    if (boards.length === 0) return null;
+    if (lastCompileError) {
+      return `The last compile failed: ${lastCompileError.slice(
+        0,
+        400,
+      )}. Fix the reported error with edit_file and call compile again.`;
+    }
+    return 'The circuit or code changed but the firmware has not been compiled. Call compile now and fix any errors before reporting completion.';
+  };
+
   let lastFlush = 0;
   const flush = (force = false) => {
     const now = Date.now();
@@ -137,6 +210,19 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
 
       const calls = [...pending.values()].filter((call) => call.name);
       if (calls.length === 0) {
+        if (gateNudges < MAX_GATE_NUDGES) {
+          const nudge = await completionNudge();
+          if (options.signal.aborted) {
+            assistant.status = 'stopped';
+            break;
+          }
+          if (nudge) {
+            gateNudges += 1;
+            conversation.push({ role: 'user', content: nudge });
+            flush(true);
+            continue;
+          }
+        }
         assistant.status = 'done';
         break;
       }
@@ -170,6 +256,33 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
           tool_call_id: call.id,
           content: result.ok ? result.content : result.error,
         });
+        if (result.ok) {
+          if (CIRCUIT_MUTATIONS.has(call.name)) {
+            circuitChanged = true;
+            compiledSinceChange = false;
+            verifiedSinceChange = false;
+            lastCompileError = null;
+          }
+          if (FILE_MUTATIONS.has(call.name)) {
+            filesChanged = true;
+            compiledSinceChange = false;
+            lastCompileError = null;
+          }
+          if (call.name === 'compile') {
+            const compiled = parse(result.content);
+            if (compiled?.success === true) {
+              compiledSinceChange = true;
+              lastCompileError = null;
+            } else if (compiled?.success === false) {
+              lastCompileError =
+                String(compiled.stderr ?? compiled.stdout ?? '').trim() ||
+                'the compiler reported an error';
+            }
+          }
+          if (call.name === 'verify_circuit') {
+            if (parse(result.content)?.available === true) verifiedSinceChange = true;
+          }
+        }
         flush(true);
       }
 

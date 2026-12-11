@@ -118,6 +118,63 @@ describe('runAiTurn', () => {
     expect(messages[1].tools.map((tool) => tool.name)).toEqual(['add_component']);
   });
 
+  it('sends the model back when wiring is still incomplete', async () => {
+    const doc = new Y.Doc();
+    let request = 0;
+    const stream = async function* () {
+      request++;
+      if (request === 1) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'add_component',
+              arguments: '{"metadata_id":"led"}',
+            },
+          ],
+        };
+      } else if (request === 2) {
+        yield { content: 'Done.' };
+      } else {
+        yield { content: 'Wired it.' };
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async (name: string) => {
+      if (name === 'check_wiring') {
+        return {
+          ok: true as const,
+          content: JSON.stringify({
+            complete: false,
+            next_actions: ['Wire every unconnected part: led_1 (led).'],
+          }),
+          summary: 'wiring incomplete',
+        };
+      }
+      return { ok: true as const, content: '{}', summary: name };
+    });
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'add a led',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    // Two nudges at most, then the turn is accepted (no infinite loop).
+    expect(request).toBe(4);
+    expect(execute).toHaveBeenCalledWith('check_wiring', '{}', expect.anything());
+    expect(messages[1].text).toContain('Wired it.');
+  });
+
   it('keeps partial text and marks the turn stopped on abort', async () => {
     const doc = new Y.Doc();
     const controller = new AbortController();

@@ -148,6 +148,12 @@ It can then run the same electrical pre-flight the Run button uses
 circuits, source conflicts, resistor overpower and missing return paths. The
 prompt asks it to clear those errors before reporting a circuit as finished.
 
+The panel also gates the end of a turn: if the model changed the circuit and
+tries to stop, it runs `check_wiring` itself and sends the model back with the
+missing actions; after wiring passes it asks for a compile (or repeats the
+compiler error), then for `verify_circuit`. At most two nudges per turn avoid
+loops.
+
 There are two ways to configure it:
 
 1. **Each person brings their own AI.** Open the drawer, choose "Use my own
