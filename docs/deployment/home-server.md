@@ -159,8 +159,8 @@ stop the turn.
 There are two ways to configure it:
 
 1. **Each person brings their own AI.** Open the drawer, choose "Use my own
-   AI", and enter a base URL, model, and key. Any OpenAI-compatible endpoint
-   works. The values live in that browser's `localStorage`; the key is sent
+   AI", and enter a base URL and key; the model picker then opens and lists
+   what that endpoint serves. Any OpenAI-compatible endpoint works. The values live in that browser's `localStorage`; the key is sent
    only to this server over HTTPS and is forwarded once, not stored. "Forget
    key" clears it. The model field is a picker: it asks that provider's
    `/models` endpoint and lists what the key can actually use.
