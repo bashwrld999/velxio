@@ -45,6 +45,16 @@ def allow_http_from_env() -> bool:
     return os.getenv("VELXIO_AI_ALLOW_HTTP", "").strip().lower() in _TRUE
 
 
+def model_allowlist() -> list[str]:
+    """Optional server-side allowlist for the models a person may choose.
+
+    Empty means the provider's own list decides; the configured default model
+    is always allowed, even when it is not listed here.
+    """
+    raw = os.getenv("VELXIO_AI_MODELS", "")
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
 def load_ai_config() -> AIConfig | None:
     """The optional server-default provider.
 

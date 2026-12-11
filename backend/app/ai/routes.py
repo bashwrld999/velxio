@@ -14,8 +14,10 @@ duration of one forwarded request.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
+import math
 import re
 import secrets
 import time
@@ -27,7 +29,12 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
-from app.ai.config import allow_http_from_env, current_limits, load_ai_config
+from app.ai.config import (
+    allow_http_from_env,
+    current_limits,
+    load_ai_config,
+    model_allowlist,
+)
 
 router = APIRouter()
 
@@ -38,6 +45,14 @@ _client_factory = httpx.AsyncClient
 _rate_buckets: dict[str, list[float]] = {}
 _in_flight = 0
 
+# (base_url, hashed key) -> (expires_at, models, error message)
+_models_cache: dict[
+    tuple[str, str], tuple[float, list[dict[str, Any]] | None, str | None]
+] = {}
+_MODELS_TTL = 300.0
+_MODELS_ERROR_TTL = 30.0
+_MAX_MODELS = 500
+
 _LOCAL_HTTP_HOSTS = {"localhost", "127.0.0.1", "host.docker.internal"}
 _ALLOWED_ROLES = {"system", "user", "assistant", "tool"}
 _MAX_MESSAGES = 100
@@ -47,7 +62,8 @@ _MAX_TOOLS = 32
 
 class CustomProvider(BaseModel):
     base_url: str
-    model: str
+    # Listing a provider's models does not need a model id; chat validates it.
+    model: str = ""
     api_key: str = ""
 
 
@@ -63,6 +79,13 @@ class ChatRequest(BaseModel):
     # panel supplies one; the proxy generates one if an older client does not.
     session_id: str | None = None
     provider: CustomProvider | None = None
+
+
+class ModelsRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    provider: CustomProvider | None = None
+    refresh: bool = False
 
 
 def _is_blocked_ip(host: str) -> bool:
@@ -112,19 +135,13 @@ def _check_url(base_url: str, allow_http: bool) -> str:
     )
 
 
-def _resolve(
-    provider: CustomProvider | None,
-) -> tuple[str, str, str, int, float, int, int]:
-    """Return (base_url, api_key, model, max_tokens, timeout, concurrent, rpm)."""
-    max_tokens, timeout, concurrent, rpm = current_limits()
+def _target(provider: CustomProvider | None) -> tuple[str, str]:
+    """Return (base_url, api_key) for a custom or the server provider."""
     if provider is not None:
         base = _check_url(provider.base_url, allow_http_from_env())
-        model = provider.model.strip()
-        if not model or len(model) > 200:
-            raise HTTPException(status_code=422, detail="Provider model is required.")
         if len(provider.api_key) > 500:
             raise HTTPException(status_code=422, detail="Provider API key is too long.")
-        return base, provider.api_key.strip(), model, max_tokens, timeout, concurrent, rpm
+        return base, provider.api_key.strip()
 
     cfg = load_ai_config()
     if cfg is None:
@@ -132,15 +149,197 @@ def _resolve(
             status_code=503,
             detail="No AI provider is configured. Set one in the AI panel or on the server.",
         )
+    return _check_url(cfg.base_url, cfg.allow_http), cfg.api_key
+
+
+def _resolve(
+    provider: CustomProvider | None,
+) -> tuple[str, str, str, int, float, int, int]:
+    """Return (base_url, api_key, model, max_tokens, timeout, concurrent, rpm)."""
+    max_tokens, timeout, concurrent, rpm = current_limits()
+    base, api_key = _target(provider)
+    if provider is not None:
+        model = provider.model.strip()
+        if not model or len(model) > 200:
+            raise HTTPException(status_code=422, detail="Provider model is required.")
+        return base, api_key, model, max_tokens, timeout, concurrent, rpm
+
+    cfg = load_ai_config()
+    assert cfg is not None  # _target already rejected the no-config case
     return (
-        _check_url(cfg.base_url, cfg.allow_http),
-        cfg.api_key,
+        base,
+        api_key,
         cfg.model,
         cfg.max_output_tokens,
         cfg.request_timeout_seconds,
         cfg.max_concurrent,
         cfg.requests_per_minute,
     )
+
+
+def _provider_headers(
+    base_url: str, api_key: str, session_id: str | None = None
+) -> dict[str, str]:
+    headers = {
+        "Content-Type": "application/json",
+        # OpenCode Go asks clients to identify themselves instead of using a
+        # generic SDK/HTTP-library user agent.
+        "User-Agent": "velxio-ai-panel/1.0",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if _is_opencode_host(base_url):
+        # Stable per-conversation id for routing and prompt-cache affinity.
+        headers["x-opencode-session"] = (
+            (session_id or "").strip() or secrets.token_hex(16)
+        )
+    return headers
+
+
+def _cache_key(base_url: str, api_key: str) -> tuple[str, str]:
+    return base_url, hashlib.sha256(api_key.encode()).hexdigest()[:16]
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value) if math.isfinite(float(value)) else None
+    if isinstance(value, str):
+        try:
+            parsed = float(value)
+        except ValueError:
+            return None
+        return parsed if math.isfinite(parsed) else None
+    return None
+
+
+def _price(row: dict[str, Any], kind: str) -> float | None:
+    cost = row.get("cost")
+    if isinstance(cost, dict):
+        text = cost.get("text")
+        if isinstance(text, dict):
+            part = text.get(kind)
+            if isinstance(part, dict):
+                price = _number(part.get("price"))
+                if price is not None:
+                    return round(price, 6)
+
+    pricing = row.get("pricing")
+    if isinstance(pricing, dict):
+        per_token = _number(
+            pricing.get("prompt" if kind == "input" else "completion")
+        )
+        if per_token is not None:
+            return round(per_token * 1_000_000, 6)
+    return None
+
+
+def normalize_models(payload: object) -> list[dict[str, Any]]:
+    """Reduce an OpenAI-shaped model list to the fields the picker uses."""
+    rows: object
+    if isinstance(payload, dict):
+        rows = payload.get("data")
+    else:
+        rows = payload
+    if not isinstance(rows, list):
+        return []
+
+    models: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        model_id = row.get("id")
+        if not isinstance(model_id, str):
+            continue
+        model_id = model_id.strip()
+        if not model_id or len(model_id) > 200 or model_id in seen:
+            continue
+        kind = row.get("type")
+        if isinstance(kind, str) and kind and kind != "chat":
+            continue
+        seen.add(model_id)
+
+        limit = row.get("limit")
+        limit = limit if isinstance(limit, dict) else {}
+        context = (
+            _number(limit.get("context"))
+            or _number(row.get("context_length"))
+            or _number(row.get("context_window"))
+        )
+        max_output = (
+            _number(limit.get("output")) or _number(row.get("max_output_tokens"))
+        )
+
+        capabilities = row.get("capabilities")
+        capabilities = capabilities if isinstance(capabilities, dict) else {}
+        tools = capabilities.get("tools")
+        tools = tools.get("supported") if isinstance(tools, dict) else None
+        if not isinstance(tools, bool):
+            tools = row.get("supports_tools")
+            tools = tools if isinstance(tools, bool) else None
+        reasoning = capabilities.get("reasoning")
+        reasoning = (
+            reasoning.get("supported") if isinstance(reasoning, dict) else None
+        )
+        reasoning = reasoning if isinstance(reasoning, bool) else None
+
+        name = row.get("name")
+        models.append(
+            {
+                "id": model_id,
+                "name": name.strip() if isinstance(name, str) and name.strip() else model_id,
+                "context": int(context) if context is not None else None,
+                "max_output": int(max_output) if max_output is not None else None,
+                "tools": tools,
+                "reasoning": reasoning,
+                "input_price": _price(row, "input"),
+                "output_price": _price(row, "output"),
+            }
+        )
+        if len(models) >= _MAX_MODELS:
+            break
+    return models
+
+
+async def _fetch_models(
+    base_url: str, api_key: str, refresh: bool
+) -> list[dict[str, Any]]:
+    key = _cache_key(base_url, api_key)
+    now = time.monotonic()
+    cached = _models_cache.get(key)
+    if cached is not None and not refresh and cached[0] > now:
+        if cached[2] is not None:
+            raise HTTPException(status_code=502, detail=cached[2])
+        return cached[1] or []
+
+    client = _client_factory(
+        timeout=httpx.Timeout(connect=15.0, read=20.0, write=20.0, pool=15.0)
+    )
+    try:
+        response = await client.get(
+            f"{base_url}/models", headers=_provider_headers(base_url, api_key)
+        )
+        if response.status_code >= 400:
+            message = (
+                f"The provider returned {response.status_code}: "
+                f"{response.text[:500]}"
+            )
+            _models_cache[key] = (now + _MODELS_ERROR_TTL, None, message)
+            raise HTTPException(status_code=502, detail=message)
+        models = normalize_models(response.json())
+    except HTTPException:
+        raise
+    except Exception as exc:  # pragma: no cover - network failure path
+        message = f"The AI provider could not be reached: {exc}"
+        _models_cache[key] = (now + _MODELS_ERROR_TTL, None, message)
+        raise HTTPException(status_code=502, detail=message)
+    finally:
+        await client.aclose()
+
+    _models_cache[key] = (now + _MODELS_TTL, models, None)
+    return models
 
 
 def _client_ip(request: Request) -> str:
@@ -191,6 +390,46 @@ async def ai_status() -> dict[str, Any]:
         "enabled": cfg is not None,
         "model": cfg.model if cfg is not None else None,
         "customAllowed": True,
+    }
+
+
+@router.post("/models")
+async def ai_models(request: Request, body: ModelsRequest) -> dict[str, Any]:
+    base_url, api_key = _target(body.provider)
+    _check_rate(_client_ip(request), current_limits()[3])
+
+    allow = model_allowlist()
+    try:
+        models = await _fetch_models(base_url, api_key, body.refresh)
+    except HTTPException:
+        if not allow:
+            raise
+        # A known allowlist is still useful when the provider cannot answer;
+        # the rows simply carry no metadata.
+        models = [
+            {
+                "id": model_id,
+                "name": model_id,
+                "context": None,
+                "max_output": None,
+                "tools": None,
+                "reasoning": None,
+                "input_price": None,
+                "output_price": None,
+            }
+            for model_id in allow
+        ]
+
+    if allow:
+        by_id = {model["id"]: model for model in models}
+        models = [by_id[model_id] for model_id in allow if model_id in by_id]
+
+    return {
+        "source": "custom" if body.provider is not None else "server",
+        "base_url": base_url,
+        "restricted": bool(allow),
+        "fetched_at": int(time.time()),
+        "models": models,
     }
 
 
