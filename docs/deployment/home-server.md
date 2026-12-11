@@ -150,9 +150,23 @@ Common base URLs:
 | Provider | Base URL | Notes |
 |---|---|---|
 | OpenRouter | `https://openrouter.ai/api/v1` | Many models, one key |
-| OpenAI | `https://api.openai.com/v1` | Standard chat models with tools |
+| OpenAI | `https://api.openai.com/v1` | Needs an **API key** from `platform.openai.com`; a ChatGPT subscription is not one |
+| OpenCode Go | `https://opencode.ai/inference/go/openai/v1` | Personal API key from the OpenCode Console; use a Chat Completions model such as `deepseek-v4.1-flash` or `kimi-k2.7-code` |
 | Groq | `https://api.groq.com/openai/v1` | Fast tool-calling models |
 | Ollama on the host | `http://host.docker.internal:11434/v1` | Set `VELXIO_AI_ALLOW_HTTP=1`; key can be empty |
+
+A **ChatGPT Plus/Pro subscription does not include API access**. Plus has no
+API key and no API credit; the OpenAI API is a separate product with its own
+billing. To use OpenAI here, create a key at `platform.openai.com/api-keys` and
+add API billing. (Eligible Pro/Business plans can link monthly API credits, but
+you still create an API key.)
+
+**OpenCode Go is different: its subscription does include API keys.** In the
+OpenCode Console, open **Account → Personal API keys**, create a key, and paste
+it into the panel with the base URL above. The `/connect` login in the OpenCode
+app does not create that key by itself. Some Go models are served natively via
+Responses or Anthropic Messages; the panel speaks Chat Completions, so pick a
+Chat Completions model (`deepseek-*`, `glm-*`, `kimi-*`).
 
 For Ollama, `docker-compose.yml` already maps `host.docker.internal` to the
 Docker host. Plain HTTP is refused unless `VELXIO_AI_ALLOW_HTTP=1`, and even
