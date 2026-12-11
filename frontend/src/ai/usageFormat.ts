@@ -45,3 +45,11 @@ export function contextFill(
   if (context === null || context <= 0) return null;
   return Math.min(1, Math.max(0, clean(lastPrompt) / context));
 }
+
+/** A 0..1 fraction as a percentage; a real sliver reads `<1%`, not `0%`. */
+export function formatPercent(fraction: number): string {
+  const value = Math.min(1, Math.max(0, Number.isFinite(fraction) ? fraction : 0));
+  const percent = value * 100;
+  if (percent > 0 && percent < 1) return '<1%';
+  return `${Math.round(percent)}%`;
+}

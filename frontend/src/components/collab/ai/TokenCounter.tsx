@@ -1,5 +1,11 @@
 import React, { useState } from 'react';
-import { contextFill, estimateCost, formatTokens, formatUsd } from '../../../ai/usageFormat';
+import {
+  contextFill,
+  estimateCost,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+} from '../../../ai/usageFormat';
 import type { UsageRecord } from '../../../ai/chatStore';
 import type { AiModel } from '../../../ai/types';
 
@@ -49,7 +55,7 @@ export const TokenCounter: React.FC<TokenCounterProps> = ({
               <>
                 <dt>Context</dt>
                 <dd>
-                  {Math.round(fill * 100)}% of {formatTokens(model?.context ?? 0)}
+                  {formatPercent(fill)} of {formatTokens(model?.context ?? 0)}
                 </dd>
               </>
             )}

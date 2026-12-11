@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { contextFill, estimateCost, formatTokens, formatUsd } from '../ai/usageFormat';
+import {
+  contextFill,
+  estimateCost,
+  formatPercent,
+  formatTokens,
+  formatUsd,
+} from '../ai/usageFormat';
 
 describe('formatTokens', () => {
   it('formats small, thousands, and millions', () => {
@@ -45,5 +51,13 @@ describe('contextFill', () => {
     expect(contextFill(0, 1000)).toBe(0);
     expect(contextFill(100, null)).toBeNull();
     expect(contextFill(100, 0)).toBeNull();
+  });
+});
+
+describe('formatPercent', () => {
+  it('does not round a real sliver of usage down to zero', () => {
+    expect(formatPercent(0)).toBe('0%');
+    expect(formatPercent(0.004)).toBe('<1%');
+    expect(formatPercent(0.8)).toBe('80%');
   });
 });
