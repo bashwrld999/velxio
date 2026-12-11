@@ -370,6 +370,66 @@ describe('runAiTurn', () => {
     expect(messages[1].mutated).toBe(true);
   });
 
+  it('stamps mutated as soon as a mutating tool succeeds', async () => {
+    const doc = new Y.Doc();
+    let request = 0;
+    const snapshots: Array<
+      Array<{ role: string; mutated?: boolean; tools: string[] }>
+    > = [];
+    const stream = async function* () {
+      request++;
+      if (request === 1) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'write_file',
+              arguments: '{"path":"sketch.ino","content":"x"}',
+            },
+          ],
+        };
+        yield { content: 'written' };
+      } else {
+        yield { content: 'done' };
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async () => ({
+      ok: true as const,
+      content: '{}',
+      summary: 'wrote sketch.ino',
+    }));
+
+    await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'write it',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: (next) =>
+        snapshots.push(
+          next.map((message) => ({
+            role: message.role,
+            mutated: message.mutated,
+            tools: message.tools.map((tool) => tool.name),
+          })),
+        ),
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    const duringTool = snapshots.find((snapshot) =>
+      snapshot.some((message) => message.tools.includes('write_file')),
+    );
+    expect(duringTool?.find((message) => message.role === 'assistant')?.mutated).toBe(
+      true,
+    );
+  });
+
   it('does not mark a text-only answer as mutated', async () => {
     const doc = new Y.Doc();
     const stream = async function* () {

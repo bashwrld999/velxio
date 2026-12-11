@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { canRetry, lastRetryableAssistant } from '../ai/chatActions';
+import {
+  TOOL_SUPPORT_HINT,
+  canRetry,
+  lastRetryableAssistant,
+  toolSupportHint,
+} from '../ai/chatActions';
 import type { StoredChatMessage } from '../ai/types';
 
 function message(
@@ -29,6 +34,23 @@ describe('canRetry', () => {
     expect(canRetry(message({ status: 'error' }))).toBe(true);
     expect(canRetry(message({ status: 'stopped', mutated: false }))).toBe(true);
   });
+
+  it('treats an older saved answer with a mutating tool as mutated', () => {
+    expect(
+      canRetry(
+        message({
+          tools: [{ name: 'write_file', summary: 'wrote sketch.ino', ok: true }],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      canRetry(
+        message({
+          tools: [{ name: 'add_component', summary: 'failed', ok: false }],
+        }),
+      ),
+    ).toBe(true);
+  });
 });
 
 describe('lastRetryableAssistant', () => {
@@ -44,5 +66,13 @@ describe('lastRetryableAssistant', () => {
     expect(lastRetryableAssistant([message({ id: 'a1' }), user])).toBeNull();
     expect(lastRetryableAssistant([message({ id: 'a1', mutated: true })])).toBeNull();
     expect(lastRetryableAssistant([])).toBeNull();
+  });
+});
+
+describe('toolSupportHint', () => {
+  it('suggests a tool-capable model only when the error mentions tools', () => {
+    expect(toolSupportHint('provider rejected tools')).toBe(TOOL_SUPPORT_HINT);
+    expect(toolSupportHint('401 bad key')).toBeNull();
+    expect(toolSupportHint(null)).toBeNull();
   });
 });

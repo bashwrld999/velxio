@@ -41,5 +41,17 @@ describe('AI panel state', () => {
         apiKey: '',
       }),
     ).toBe(false);
+    // The model comes from the picker now; a base URL is enough to save.
+    expect(
+      needsSetup(none, {
+        mode: 'custom',
+        baseUrl: 'https://x/v1',
+        model: '',
+        apiKey: '',
+      }),
+    ).toBe(false);
+    expect(
+      needsSetup(none, { mode: 'custom', baseUrl: '', model: '', apiKey: '' }),
+    ).toBe(true);
   });
 });

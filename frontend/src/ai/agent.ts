@@ -9,6 +9,10 @@
 
 import type * as Y from 'yjs';
 import { addTurnUsage, getSessionId, trimMessages } from './chatStore';
+import {
+  CIRCUIT_MUTATION_TOOLS,
+  FILE_MUTATION_TOOLS,
+} from './mutationTools';
 import { buildProviderMessages, buildSystemPrompt } from './prompt';
 import { streamCompletion } from './provider';
 import { executeTool, toolDefinitions } from './tools';
@@ -57,22 +61,6 @@ const INSPECTION_TOOLS = new Set([
   'list_files',
   'search_files',
 ]);
-
-/** Tools that change the circuit. A turn that used one must end with a
- *  passing wiring audit and a compile before it can stop. */
-const CIRCUIT_MUTATIONS = new Set([
-  'add_board',
-  'add_component',
-  'build_circuit',
-  'remove_component',
-  'set_component_property',
-  'connect_pins',
-  'remove_wire',
-]);
-
-/** Tools that change source files; a turn that used one should compile when
- *  a board exists. */
-const FILE_MUTATIONS = new Set(['write_file', 'edit_file', 'delete_file']);
 
 function newId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -336,10 +324,14 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
           content: result.ok ? result.content : result.error,
         });
         if (result.ok) {
-          if (CIRCUIT_MUTATIONS.has(call.name) || FILE_MUTATIONS.has(call.name)) {
+          if (
+            CIRCUIT_MUTATION_TOOLS.has(call.name) ||
+            FILE_MUTATION_TOOLS.has(call.name)
+          ) {
             mutated = true;
+            assistant.mutated = true;
           }
-          if (CIRCUIT_MUTATIONS.has(call.name)) {
+          if (CIRCUIT_MUTATION_TOOLS.has(call.name)) {
             circuitChanged = true;
             compiledSinceChange = false;
             verifiedSinceChange = false;
@@ -348,7 +340,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             lastCompileError = null;
             stateVersion += 1;
           }
-          if (FILE_MUTATIONS.has(call.name)) {
+          if (FILE_MUTATION_TOOLS.has(call.name)) {
             filesChanged = true;
             compiledSinceChange = false;
             ranSinceChange = false;

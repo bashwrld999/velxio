@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   findModel,
+  selectedCatalogModel,
   matchesModelQuery,
   modelAvailability,
   modelLabel,
@@ -166,5 +167,17 @@ describe('fetchModels', () => {
     await expect(
       fetchModels({ mode: 'server', baseUrl: '', model: '', apiKey: '' }),
     ).rejects.toBeInstanceOf(AiRequestError);
+  });
+});
+
+describe('selectedCatalogModel', () => {
+  it('resolves the server default when no model is selected', () => {
+    const models = normalizeModels([{ id: 'default', name: 'Default' }]);
+    expect(selectedCatalogModel(models, 'server', '', 'default')?.id).toBe('default');
+    expect(selectedCatalogModel(models, 'custom', '', 'default')).toBeUndefined();
+    expect(selectedCatalogModel(models, 'server', 'default', 'default')?.id).toBe(
+      'default',
+    );
+    expect(selectedCatalogModel(null, 'server', '', 'default')).toBeUndefined();
   });
 });

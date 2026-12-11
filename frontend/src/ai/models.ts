@@ -84,3 +84,19 @@ export function modelAvailability(
   if (!selectedId || selectedId === defaultId) return 'ok';
   return findModel(models, selectedId) ? 'ok' : 'missing';
 }
+
+/** The model the drawer is using, including the server default when none is picked. */
+export function selectedCatalogModel(
+  models: AiModel[] | null,
+  mode: 'server' | 'custom',
+  selectedId: string,
+  defaultId: string | null,
+): AiModel | undefined {
+  if (!models) return undefined;
+  const chosen = selectedId ? findModel(models, selectedId) : undefined;
+  if (chosen) return chosen;
+  if (!selectedId && mode === 'server' && defaultId) {
+    return findModel(models, defaultId);
+  }
+  return undefined;
+}

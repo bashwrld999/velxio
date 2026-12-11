@@ -12,7 +12,12 @@ import {
 } from '../../ai/chatStore';
 import { runAiTurn } from '../../ai/agent';
 import { fetchModels, getAiStatus } from '../../ai/provider';
-import { findModel, modelAvailability, modelLabel } from '../../ai/models';
+import { createModelLoader } from '../../ai/modelLoader';
+import {
+  modelAvailability,
+  modelLabel,
+  selectedCatalogModel,
+} from '../../ai/models';
 import type {
   AiModel,
   AiStatus,
@@ -26,7 +31,7 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { AiModelPicker } from './ai/AiModelPicker';
 import { TokenCounter } from './ai/TokenCounter';
 import { contextFill } from '../../ai/usageFormat';
-import { lastRetryableAssistant } from '../../ai/chatActions';
+import { lastRetryableAssistant, toolSupportHint } from '../../ai/chatActions';
 import { recallPrompt, userPrompts } from '../../ai/promptHistory';
 import { ChatMarkdown } from './ai/ChatMarkdown';
 import { ToolTraceList } from './ai/ToolTraceList';
@@ -35,7 +40,8 @@ import './CollabAiPanel.css';
 /** True when a saved provider is usable for this panel. */
 export function needsSetup(status: AiStatus, provider: ProviderSettings): boolean {
   if (provider.mode === 'custom') {
-    return !provider.baseUrl.trim() || !provider.model.trim();
+    // The model comes from the picker, so saving the base URL is enough.
+    return !provider.baseUrl.trim();
   }
   return !status.enabled;
 }
@@ -110,16 +116,24 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     };
   }, []);
 
+  const modelLoaderRef = useRef<ReturnType<typeof createModelLoader> | null>(
+    null,
+  );
   const loadModels = useCallback(async (refresh = false) => {
-    setModelsLoading(true);
-    setModelsError(null);
-    try {
-      setModels(await fetchModels(loadProvider(), { refresh }));
-    } catch (err) {
-      setModelsError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setModelsLoading(false);
-    }
+    modelLoaderRef.current ??= createModelLoader((wantRefresh) =>
+      fetchModels(loadProvider(), { refresh: wantRefresh }),
+    );
+    await modelLoaderRef.current(refresh, {
+      // Clear immediately so a provider change never shows the old catalog.
+      onStart: () => {
+        setModels(null);
+        setModelsLoading(true);
+        setModelsError(null);
+      },
+      onSuccess: (list) => setModels(list),
+      onError: (message) => setModelsError(message),
+      onSettled: () => setModelsLoading(false),
+    });
   }, []);
 
   useEffect(() => {
@@ -131,8 +145,15 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   }, [open, status, provider.mode, provider.baseUrl, provider.apiKey, loadModels]);
 
   const defaultModel = status?.defaultModel ?? status?.model ?? null;
-  const selectedModel = models ? findModel(models.models, provider.model) : undefined;
+  const selectedModel = selectedCatalogModel(
+    models?.models ?? null,
+    provider.mode,
+    provider.model,
+    defaultModel,
+  );
+  const needsCustomModel = provider.mode === 'custom' && !provider.model;
   const modelResolved =
+    !needsCustomModel &&
     modelAvailability(models?.models ?? null, provider.model, defaultModel) !== 'missing';
   const currentModelName = selectedModel
     ? modelLabel(selectedModel)
@@ -140,6 +161,11 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       (provider.mode === 'server' ? defaultModel ?? 'Server AI' : 'No model');
   const contextUsage = contextFill(usage.lastPrompt, selectedModel?.context ?? null);
   const lastMessage = messages[messages.length - 1];
+  const toolHint =
+    toolSupportHint(error) ??
+    (lastMessage?.role === 'assistant' && lastMessage.status === 'error'
+      ? toolSupportHint(lastMessage.text)
+      : null);
   const currentStep =
     lastMessage?.role === 'assistant'
       ? lastMessage.tools[lastMessage.tools.length - 1]?.summary
@@ -363,6 +389,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     saveProvider(draft);
     setProvider(draft);
     setSettingsOpen(false);
+    if (draft.mode === 'custom' && !draft.model.trim()) setPickerOpen(true);
   };
 
   const forgetKey = () => {
@@ -374,7 +401,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
 
   const draftValid =
     draft.mode === 'custom'
-      ? draft.baseUrl.trim().length > 0 && draft.model.trim().length > 0
+      ? draft.baseUrl.trim().length > 0
       : Boolean(status?.enabled);
 
   if (!open) {
@@ -492,17 +519,6 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                 />
               </label>
               <label>
-                Model
-                <input
-                  type="text"
-                  value={draft.model}
-                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-                  placeholder="anthropic/claude-sonnet-4"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-              </label>
-              <label>
                 API key
                 <input
                   type="password"
@@ -558,7 +574,9 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
           >
             {!modelResolved && (
               <p className="collab-ai-warn">
-                The saved model is no longer available for this provider.
+                {needsCustomModel
+                  ? 'Choose a model for your provider.'
+                  : 'The saved model is no longer available for this provider.'}
                 <button type="button" onClick={() => setPickerOpen(true)}>
                   Choose a model
                 </button>
@@ -645,11 +663,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
               </div>
             ))}
             {error && <p className="collab-ai-error">{error}</p>}
-            {error && /tool/i.test(error) && (
-              <p className="collab-ai-hint">
-                This model may not support tools; pick a tool-capable model.
-              </p>
-            )}
+            {toolHint && <p className="collab-ai-hint">{toolHint}</p>}
             {!atBottom && (
               <button
                 type="button"
@@ -697,6 +711,11 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                 </span>
               )}
             </div>
+            {provider.supportsTools === false && (
+              <p className="collab-ai-hint">
+                This model can chat but cannot edit the project.
+              </p>
+            )}
             <textarea
               value={prompt}
               onChange={(event) => {
