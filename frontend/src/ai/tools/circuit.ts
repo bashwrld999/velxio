@@ -405,12 +405,27 @@ export const circuitTools: AgentTool[] = [
         state.boards.map((board) => board.id),
         state.wires,
       );
+      // Anchor the row on the signal pin, not the board's top edge, so the
+      // board → first part wire runs straight across instead of dropping.
+      const boardIds = new Set(state.boards.map((board) => board.id));
+      let anchorY: number | undefined;
+      for (const wire of state.wires) {
+        const boardEnd = boardIds.has(wire.start.componentId)
+          ? wire.start
+          : boardIds.has(wire.end.componentId)
+            ? wire.end
+            : null;
+        if (!boardEnd || boardEnd.pinName.startsWith('GND')) continue;
+        anchorY =
+          anchorY === undefined ? boardEnd.y : Math.min(anchorY, boardEnd.y);
+      }
       const positions = computeTidyLayout(
         ordered.map((component) => {
           const box = measureComponentBox(component);
           return { id: component.id, w: box.w, h: box.h };
         }),
         area,
+        anchorY,
       );
       const before = state.components.map((component) => ({
         id: component.id,

@@ -119,31 +119,36 @@ export function findFreeCell(
 }
 
 /**
- * Arrange every item in a measured grid to the right of the boards. One
- * column for a few parts, two or three for larger circuits; each cell is
- * sized by the largest part so nothing overlaps.
+ * Arrange every item in a compact row beside the boards, centered on
+ * `anchorY` (the connected board pin's height) so the signal wires run
+ * horizontally. Up to four parts share one row; larger circuits wrap into
+ * rows sized by the tallest part.
  */
 export function computeTidyLayout(
   items: LayoutItem[],
   area: Box | null,
+  anchorY?: number,
 ): Map<string, { x: number; y: number }> {
   const positions = new Map<string, { x: number; y: number }>();
   if (items.length === 0) return positions;
 
-  const cellW = Math.max(120, ...items.map((item) => item.w)) + 24;
-  const cellH = Math.max(100, ...items.map((item) => item.h)) + 24;
   const columns =
     items.length <= 1 ? 1 : items.length <= 4 ? items.length : items.length <= 8 ? 2 : 3;
   const startX = area ? area.left + area.w + 32 : 40;
-  const startY = area ? area.top : 40;
+  const tallest = Math.max(...items.map((item) => item.h));
+  let centerY = anchorY ?? (area ? area.top + tallest / 2 : 40 + tallest / 2);
 
-  items.forEach((item, index) => {
-    const col = index % columns;
-    const row = Math.floor(index / columns);
-    positions.set(item.id, {
-      x: Math.round(startX + col * cellW + (cellW - item.w) / 2),
-      y: Math.round(startY + row * cellH + (cellH - item.h) / 2),
-    });
-  });
+  for (let index = 0; index < items.length; index += columns) {
+    const row = items.slice(index, index + columns);
+    let x = startX;
+    for (const item of row) {
+      positions.set(item.id, {
+        x: Math.round(x),
+        y: Math.round(centerY - item.h / 2),
+      });
+      x += item.w + 24;
+    }
+    centerY += tallest + 24;
+  }
   return positions;
 }
