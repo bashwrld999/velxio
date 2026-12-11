@@ -3,8 +3,10 @@ import type * as Y from 'yjs';
 import {
   clearChat,
   clearProviderKey,
+  clearUsage,
   loadChat,
   loadProvider,
+  loadUsage,
   saveChat,
   saveProvider,
 } from '../../ai/chatStore';
@@ -22,6 +24,8 @@ import { colorForName, getDisplayName } from '../../collab/identity';
 import { runEditorCommand } from '../../lib/editorCommands';
 import { useEditorStore } from '../../store/useEditorStore';
 import { AiModelPicker } from './ai/AiModelPicker';
+import { TokenCounter } from './ai/TokenCounter';
+import { contextFill } from '../../ai/usageFormat';
 import './CollabAiPanel.css';
 
 /** True when a saved provider is usable for this panel. */
@@ -79,6 +83,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [models, setModels] = useState<ModelList | null>(null);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [usage, setUsage] = useState(() => loadUsage(projectId));
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastSaveRef = useRef(0);
@@ -121,6 +126,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     ? modelLabel(selectedModel)
     : provider.model ||
       (provider.mode === 'server' ? defaultModel ?? 'Server AI' : 'No model');
+  const contextUsage = contextFill(usage.lastPrompt, selectedModel?.context ?? null);
 
   useEffect(() => {
     if (!open) return;
@@ -140,6 +146,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
 
   useEffect(() => {
     setMessages(loadChat(projectId));
+    setUsage(loadUsage(projectId));
   }, [projectId]);
 
   useEffect(() => {
@@ -188,6 +195,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
+      setUsage(loadUsage(projectId));
       setBusy(false);
     }
   };
@@ -199,8 +207,15 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const handleNewChat = () => {
     if (busy) return;
     clearChat(projectId);
+    clearUsage(projectId);
     setMessages([]);
+    setUsage(loadUsage(projectId));
     setError(null);
+  };
+
+  const resetUsage = () => {
+    clearUsage(projectId);
+    setUsage(loadUsage(projectId));
   };
 
   const handleTidy = async () => {
@@ -491,6 +506,18 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
           </div>
 
           <div className="collab-ai-composer">
+            <div className="collab-ai-usage-row">
+              <TokenCounter
+                record={usage}
+                model={selectedModel ?? null}
+                onReset={resetUsage}
+              />
+              {contextUsage !== null && contextUsage >= 0.8 && (
+                <span className="collab-ai-context-warn">
+                  {Math.round(contextUsage * 100)}% of context used · start a new chat
+                </span>
+              )}
+            </div>
             <textarea
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
