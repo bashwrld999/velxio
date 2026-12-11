@@ -5996,11 +5996,15 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
               };
             }),
           ];
+          const groundWire =
+            /^GND/i.test(wire.start.pinName) || /^GND/i.test(wire.end.pinName);
           const routed = routeAroundObstacles(
             { x: wire.start.x, y: wire.start.y },
             { x: wire.end.x, y: wire.end.y },
             rects,
-            wire.aiRouted
+            // Ground pins are one net: let the model's ground wires share a
+            // single rail instead of lane-ing five separate returns.
+            wire.aiRouted && groundWire
               ? []
               : collectWireSegments(
                   updatedWires.filter(

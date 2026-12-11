@@ -266,6 +266,21 @@ async function waitForMount(id: string): Promise<void> {
   }
 }
 
+/** Wait until every part of a batch is on the canvas and measurable. */
+async function waitForAllMount(ids: string[]): Promise<void> {
+  if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') {
+    return;
+  }
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const mounted = ids.every((id) => {
+      const element = document.getElementById(id);
+      return !!element && element.offsetWidth > 0;
+    });
+    if (mounted) return;
+  }
+}
+
 /**
  * Re-measure a just-added part once it is on the canvas and drop it into its
  * real slot. The initial estimate can only guess its width/height, and a
@@ -468,6 +483,75 @@ function applyChainPositions(state: SimulatorSnapshot): number {
   }));
   if (moved > 0) useSimulatorStore.getState().recalculateAllWirePositions();
   return moved;
+}
+
+/** Resolve both endpoints and build one auto-routed AI wire. Shared by
+ *  connect_pins and build_circuit so both produce identical shapes. */
+function createAutoWire(
+  state: SimulatorSnapshot,
+  fromComponent: string,
+  fromPin: string,
+  toComponent: string,
+  toPin: string,
+  color?: string,
+): { wire: Wire } | { error: string } {
+  let start = endpointFor(fromComponent, fromPin);
+  if (!start) {
+    return {
+      error: `Could not resolve ${fromComponent}:${fromPin}. Known ids: ${knownIds()}.`,
+    };
+  }
+  let end = endpointFor(toComponent, toPin);
+  if (!end) {
+    return {
+      error: `Could not resolve ${toComponent}:${toPin}. Known ids: ${knownIds()}.`,
+    };
+  }
+  const startBoard = state.boards.find((board) => board.id === start.componentId);
+  if (startBoard) start = nearestGroundPin(startBoard, start, end);
+  const endBoard = state.boards.find((board) => board.id === end.componentId);
+  if (endBoard) end = nearestGroundPin(endBoard, end, start);
+
+  const startPoint = { x: start.x, y: start.y };
+  const endPoint = { x: end.x, y: end.y };
+  const boardObstacles = state.boards.map((board) => {
+    const box = boardBox(board);
+    const margin = 16;
+    return {
+      x: box.left - margin,
+      y: box.top - margin,
+      w: box.w + margin * 2,
+      h: box.h + margin * 2,
+    };
+  });
+  const routed = routeAroundObstacles(
+    startPoint,
+    endPoint,
+    [
+      ...boardObstacles,
+      ...collectComponentObstacles(state.components, [
+        start.componentId,
+        end.componentId,
+      ]),
+    ],
+    [],
+  );
+  const elbow = previewElbow(startPoint, endPoint.x, endPoint.y);
+  return {
+    wire: {
+      id: `wire_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+      start,
+      end,
+      waypoints: normalizeWireWaypoints(
+        startPoint,
+        routed ?? (elbow ? [elbow] : []),
+        endPoint,
+      ),
+      color: color || autoWireColor(end.pinName),
+      autoRouted: true,
+      aiRouted: true,
+    },
+  };
 }
 
 function endpointFor(componentId: string, pinName: string): WireEndpoint | null {
@@ -697,6 +781,228 @@ export const circuitTools: AgentTool[] = [
     },
   },
   {
+    name: 'build_circuit',
+    description:
+      'Build a whole circuit in one call: add many parts and all their wires together. Use short refs (led1, r1) for new parts and refer to them in wires; existing board/component ids also work. One atomic edit, laid out as tidy columns, and it returns any new part left unwired. Prefer this over repeated add_component/connect_pins calls for a new circuit.',
+    parameters: {
+      type: 'object',
+      properties: {
+        components: {
+          type: 'array',
+          description: 'Parts to add.',
+          items: {
+            type: 'object',
+            properties: {
+              ref: { type: 'string', description: 'Short unique name used by wires, e.g. led1' },
+              metadata_id: { type: 'string', description: 'Component metadata id, e.g. led' },
+              properties: {
+                type: 'object',
+                description: 'Authored properties, e.g. {"value":"220"}',
+              },
+            },
+            required: ['ref', 'metadata_id'],
+            additionalProperties: false,
+          },
+        },
+        wires: {
+          type: 'array',
+          description: 'Connections between refs or existing board/component ids.',
+          items: {
+            type: 'object',
+            properties: {
+              from: { type: 'string' },
+              from_pin: { type: 'string' },
+              to: { type: 'string' },
+              to_pin: { type: 'string' },
+              color: { type: 'string' },
+            },
+            required: ['from', 'from_pin', 'to', 'to_pin'],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ['components'],
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const stopped = stoppedOrError();
+      if (stopped) return stopped;
+      const payload = args as {
+        components?: Array<Record<string, unknown>>;
+        wires?: Array<Record<string, unknown>>;
+      };
+      const rawComponents = Array.isArray(payload.components) ? payload.components : [];
+      const rawWires = Array.isArray(payload.wires) ? payload.wires : [];
+      if (rawComponents.length === 0) {
+        return fail('components must contain at least one part. Use add_board for a board.');
+      }
+
+      const state = useSimulatorStore.getState();
+      const registry = ComponentRegistry.getInstance();
+      const existingIds = new Set([
+        ...state.boards.map((board) => board.id),
+        ...state.components.map((component) => component.id),
+      ]);
+      const refToId = new Map<string, string>();
+      const errors: string[] = [];
+      const prepared: Array<{
+        ref: string;
+        metadata: ComponentMetadata;
+        properties: Record<string, unknown>;
+      }> = [];
+
+      for (const raw of rawComponents) {
+        const ref = String(raw.ref ?? '').trim();
+        const metadataId = String(raw.metadata_id ?? raw.type ?? '').trim();
+        if (!ref) {
+          errors.push('Every component needs a ref such as "led1".');
+          continue;
+        }
+        if (refToId.has(ref) || existingIds.has(ref)) {
+          errors.push(`Duplicate ref "${ref}".`);
+          continue;
+        }
+        const metadata = registry.getById(metadataId);
+        if (!metadata) {
+          errors.push(`Unknown component "${metadataId}".`);
+          continue;
+        }
+        if (metadata.category === 'boards') {
+          errors.push(`"${metadataId}" is a board; use add_board first.`);
+          continue;
+        }
+        const properties =
+          raw.properties && typeof raw.properties === 'object'
+            ? (raw.properties as Record<string, unknown>)
+            : {};
+        prepared.push({ ref, metadata, properties });
+        refToId.set(ref, ref);
+      }
+      if (errors.length > 0) return fail(errors.join(' '));
+
+      // Provisional row: the chain layout replaces these once the wires land.
+      const layoutItems = movableParts(state).map((component) => ({
+        id: component.id,
+        box: measureComponentBox(component),
+      }));
+      const additions = prepared.map(({ ref, metadata, properties }) => {
+        const size =
+          metadata.category === 'displays' ? { w: 220, h: 140 } : { w: 120, h: 120 };
+        const spot = slotForPart(state, { id: ref, ...size }, layoutItems);
+        layoutItems.push({
+          id: ref,
+          box: { left: spot.x, top: spot.y, w: size.w, h: size.h },
+        });
+        const created = createComponentFromMetadata(metadata, spot.x, spot.y);
+        created.properties = { ...created.properties, ...properties };
+        refToId.set(ref, created.id);
+        return created;
+      });
+      const newIds = new Set(additions.map((created) => created.id));
+      useSimulatorStore.setState((current) => ({
+        components: [...current.components, ...(additions as never[])],
+      }));
+      await waitForAllMount(additions.map((created) => created.id));
+
+      // Validate every wire before applying any, so a bad pin does not leave
+      // half a circuit behind.
+      const wires: Wire[] = [];
+      const wireErrors: string[] = [];
+      for (const raw of rawWires) {
+        const from = String(raw.from ?? '');
+        const fromPin = String(raw.from_pin ?? '');
+        const to = String(raw.to ?? '');
+        const toPin = String(raw.to_pin ?? '');
+        if (!from || !fromPin || !to || !toPin) {
+          wireErrors.push('Every wire needs from, from_pin, to and to_pin.');
+          continue;
+        }
+        const built = createAutoWire(
+          useSimulatorStore.getState(),
+          refToId.get(from) ?? from,
+          fromPin,
+          refToId.get(to) ?? to,
+          toPin,
+          typeof raw.color === 'string' ? raw.color : undefined,
+        );
+        if ('error' in built) {
+          wireErrors.push(built.error);
+          continue;
+        }
+        wires.push(built.wire);
+      }
+      if (wireErrors.length > 0) {
+        useSimulatorStore.setState((current) => ({
+          components: current.components.filter((component) => !newIds.has(component.id)),
+        }));
+        return fail(`Circuit not built. ${wireErrors.slice(0, 4).join(' ')}`);
+      }
+
+      if (wires.length > 0) {
+        const wireIds = new Set(wires.map((wire) => wire.id));
+        useSimulatorStore.setState((current) => ({
+          wires: [...current.wires, ...wires],
+        }));
+        applyChainPositions(useSimulatorStore.getState());
+        useSimulatorStore.getState().recalculateAllWirePositions();
+
+        // One undo step for the whole build.
+        const finalComponents = useSimulatorStore
+          .getState()
+          .components.filter((component) => newIds.has(component.id));
+        const finalWires = useSimulatorStore
+          .getState()
+          .wires.filter((wire) => wireIds.has(wire.id));
+        const removeBuilt = (current: typeof state) => ({
+          components: current.components.filter((component) => !newIds.has(component.id)),
+          wires: current.wires.filter(
+            (wire) =>
+              !wireIds.has(wire.id) &&
+              !newIds.has(wire.start.componentId) &&
+              !newIds.has(wire.end.componentId),
+          ),
+        });
+        useSimulatorStore.getState().pushCommand(
+          {
+            description: `Build ${additions.length}-part circuit`,
+            execute: () =>
+              useSimulatorStore.setState((current) => ({
+                components: [
+                  ...current.components.filter((component) => !newIds.has(component.id)),
+                  ...finalComponents,
+                ],
+                wires: [
+                  ...current.wires.filter((wire) => !wireIds.has(wire.id)),
+                  ...finalWires,
+                ],
+              })),
+            undo: () => useSimulatorStore.setState(removeBuilt),
+          },
+          { applyNow: false },
+        );
+      }
+
+      const wired = new Set<string>();
+      for (const wire of wires) {
+        wired.add(wire.start.componentId);
+        wired.add(wire.end.componentId);
+      }
+      const byRef = new Map([...refToId.entries()].map(([ref, id]) => [id, ref]));
+      const components = additions.map((created) => ({
+        ref: byRef.get(created.id),
+        id: created.id,
+        metadataId: created.metadataId,
+      }));
+      const unwired = additions
+        .filter((created) => !wired.has(created.id))
+        .map((created) => byRef.get(created.id) ?? created.id);
+      return ok(
+        JSON.stringify({ components, wires: wires.length, unwired }),
+        `built ${additions.length} parts and ${wires.length} wires`,
+      );
+    },
+  },
+  {
     name: 'tidy_circuit',
     description:
       'Re-pack every wired chain into its own vertical column beside the board (components in signal order, ground at the bottom) and re-route the auto-created wires. Unconnected parts go in a row past the last column. Moves all parts, including manually placed ones. Use only when the user explicitly asks to tidy or rearrange the circuit.',
@@ -876,61 +1182,16 @@ export const circuitTools: AgentTool[] = [
       const stopped = stoppedOrError();
       if (stopped) return stopped;
       const state = useSimulatorStore.getState();
-      let start = endpointFor(fromComponent, fromPin);
-      if (!start) {
-        return fail(
-          `Could not resolve ${fromComponent}:${fromPin}. Known ids: ${knownIds()}. Check the pin name with read_circuit.`,
-        );
-      }
-      let end = endpointFor(toComponent, toPin);
-      if (!end) {
-        return fail(
-          `Could not resolve ${toComponent}:${toPin}. Known ids: ${knownIds()}. Check the pin name with read_circuit.`,
-        );
-      }
-      const startBoard = state.boards.find((board) => board.id === start.componentId);
-      if (startBoard) start = nearestGroundPin(startBoard, start, end);
-      const endBoard = state.boards.find((board) => board.id === end.componentId);
-      if (endBoard) end = nearestGroundPin(endBoard, end, start);
-
-      const startPoint = { x: start.x, y: start.y };
-      const endPoint = { x: end.x, y: end.y };
-      const boardObstacles = state.boards.map((board) => {
-        const box = boardBox(board);
-        const margin = 16;
-        return {
-          x: box.left - margin,
-          y: box.top - margin,
-          w: box.w + margin * 2,
-          h: box.h + margin * 2,
-        };
-      });
-      const routed = routeAroundObstacles(
-        startPoint,
-        endPoint,
-        [
-          ...boardObstacles,
-          ...collectComponentObstacles(state.components, [
-            start.componentId,
-            end.componentId,
-          ]),
-        ],
-        [],
+      const built = createAutoWire(
+        state,
+        fromComponent,
+        fromPin,
+        toComponent,
+        toPin,
+        argString(args, 'color'),
       );
-      const elbow = previewElbow(startPoint, endPoint.x, endPoint.y);
-      const wire: Wire = {
-        id: `wire_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-        start,
-        end,
-        waypoints: normalizeWireWaypoints(
-          startPoint,
-          routed ?? (elbow ? [elbow] : []),
-          endPoint,
-        ),
-        color: argString(args, 'color') || autoWireColor(end.pinName),
-        autoRouted: true,
-        aiRouted: true,
-      };
+      if ('error' in built) return fail(built.error);
+      const wire = built.wire;
       state.addWire(wire);
       state.recalculateAllWirePositions();
       // As soon as the chain closes, place its parts in the column layout so
@@ -939,10 +1200,10 @@ export const circuitTools: AgentTool[] = [
       return ok(
         JSON.stringify({
           wire_id: wire.id,
-          from: `${fromComponent}:${start.pinName}`,
-          to: `${toComponent}:${end.pinName}`,
+          from: `${fromComponent}:${wire.start.pinName}`,
+          to: `${toComponent}:${wire.end.pinName}`,
         }),
-        `connected ${start.pinName} → ${end.pinName}`,
+        `connected ${wire.start.pinName} → ${wire.end.pinName}`,
       );
     },
   },

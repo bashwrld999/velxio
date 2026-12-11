@@ -52,15 +52,18 @@ vi.mock('../utils/boardGeometry', () => ({
   normalizeScale: vi.fn(() => 1),
 }));
 
-vi.mock('../components/DynamicComponent', () => ({
-  createComponentFromMetadata: vi.fn((meta: { id: string }, x: number, y: number) => ({
-    id: 'led_1',
-    metadataId: meta.id,
-    x,
-    y,
-    properties: {},
-  })),
-}));
+vi.mock('../components/DynamicComponent', () => {
+  let counter = 0;
+  return {
+    createComponentFromMetadata: vi.fn((meta: { id: string }, x: number, y: number) => ({
+      id: `${meta.id}_${++counter}`,
+      metadataId: meta.id,
+      x,
+      y,
+      properties: {},
+    })),
+  };
+});
 
 vi.mock('../services/ComponentRegistry', () => ({
   ComponentRegistry: {
@@ -68,6 +71,15 @@ vi.mock('../services/ComponentRegistry', () => ({
       getById: (id: string) => {
         if (id === 'led') {
           return { id: 'led', name: 'LED', category: 'output', defaultValues: {}, pinCount: 2 };
+        }
+        if (id === 'resistor') {
+          return {
+            id: 'resistor',
+            name: 'Resistor',
+            category: 'passive',
+            defaultValues: {},
+            pinCount: 2,
+          };
         }
         if (id === 'arduino-uno') {
           return {
@@ -184,6 +196,45 @@ describe('circuit tools', () => {
       expect.objectContaining({ description: 'Tidy circuit' }),
       { applyNow: false },
     );
+  });
+
+  it('builds and wires many parts in one atomic edit', async () => {
+    const result = await run('build_circuit', {
+      components: [
+        { ref: 'r1', metadata_id: 'resistor', properties: { value: '220' } },
+        { ref: 'led1', metadata_id: 'led' },
+      ],
+      wires: [
+        { from: 'uno', from_pin: '8', to: 'r1', to_pin: '1' },
+        { from: 'r1', from_pin: '2', to: 'led1', to_pin: 'A' },
+        { from: 'led1', from_pin: 'C', to: 'uno', to_pin: 'GND.1' },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    const built = JSON.parse(result.ok ? result.content : '{}');
+    expect(built.components).toHaveLength(2);
+    expect(built.wires).toBe(3);
+    expect(built.unwired).toEqual([]);
+    expect(state.components).toHaveLength(2);
+    expect(state.wires).toHaveLength(3);
+    expect(state.pushCommand).toHaveBeenCalledTimes(1);
+    expect(state.pushCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Build 2-part circuit' }),
+      { applyNow: false },
+    );
+  });
+
+  it('reports new parts that were not wired', async () => {
+    const result = await run('build_circuit', {
+      components: [
+        { ref: 'r1', metadata_id: 'resistor' },
+        { ref: 'led1', metadata_id: 'led' },
+      ],
+      wires: [{ from: 'uno', from_pin: '8', to: 'r1', to_pin: '1' }],
+    });
+    expect(result.ok).toBe(true);
+    const built = JSON.parse(result.ok ? result.content : '{}');
+    expect(built.unwired).toEqual(['led1']);
   });
 
   it('lays out parallel chains as separate columns', async () => {
