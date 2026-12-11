@@ -26,6 +26,9 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { AiModelPicker } from './ai/AiModelPicker';
 import { TokenCounter } from './ai/TokenCounter';
 import { contextFill } from '../../ai/usageFormat';
+import { lastRetryableAssistant } from '../../ai/chatActions';
+import { ChatMarkdown } from './ai/ChatMarkdown';
+import { ToolTraceList } from './ai/ToolTraceList';
 import './CollabAiPanel.css';
 
 /** True when a saved provider is usable for this panel. */
@@ -84,6 +87,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [usage, setUsage] = useState(() => loadUsage(projectId));
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastSaveRef = useRef(0);
@@ -160,13 +164,14 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     };
   }, []);
 
-  const handleSend = async () => {
-    const text = prompt.trim();
-    if (!canSend(prompt, busy, modelResolved)) return;
+  const executeTurn = async (
+    text: string,
+    history: StoredChatMessage[],
+    retry = false,
+  ) => {
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
-    setPrompt('');
     setError(null);
     try {
       const result = await runAiTurn({
@@ -175,9 +180,10 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         groupId: activeGroupId(),
         author: getDisplayName() ?? 'You',
         prompt: text,
-        messages,
+        messages: history,
         provider,
         signal: controller.signal,
+        retry,
         onChange: (next) => {
           setMessages(next);
           // Persisting every token would stringify the whole history ~12x a
@@ -198,6 +204,34 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       setUsage(loadUsage(projectId));
       setBusy(false);
     }
+  };
+
+  const handleSend = () => {
+    const text = prompt.trim();
+    if (!canSend(prompt, busy, modelResolved)) return;
+    setPrompt('');
+    void executeTurn(text, messages);
+  };
+
+  const handleRetry = (message: StoredChatMessage) => {
+    if (busy) return;
+    const history = messages.filter((entry) => entry.id !== message.id);
+    void executeTurn('', history, true);
+  };
+
+  const copyMessage = (message: StoredChatMessage) => {
+    void navigator.clipboard
+      ?.writeText(message.text)
+      .then(() => {
+        setCopiedId(message.id);
+        window.setTimeout(
+          () => setCopiedId((id) => (id === message.id ? null : id)),
+          1500,
+        );
+      })
+      .catch(() => {
+        // Clipboard permission denied: the text is still selectable.
+      });
   };
 
   const handleStop = () => {
@@ -473,26 +507,35 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                     <span className="collab-ai-status">stopped</span>
                   )}
                 </div>
-                {message.text && (
-                  <div
-                    className={`collab-ai-text${
-                      message.status === 'streaming' ? ' is-streaming' : ''
-                    }`}
-                  >
-                    {message.text}
-                  </div>
+                {message.role === 'assistant' && message.model && (
+                  <span className="collab-ai-msg-model">{message.model}</span>
                 )}
-                {message.tools.length > 0 && (
-                  <div className="collab-ai-tools">
-                    {message.tools.map((tool, index) => (
-                      <span
-                        key={`${tool.name}-${index}`}
-                        className={`collab-ai-chip${tool.ok ? '' : ' is-error'}`}
-                        title={tool.summary}
+                {message.text &&
+                  (message.role === 'assistant' ? (
+                    <ChatMarkdown
+                      text={message.text}
+                      streaming={message.status === 'streaming'}
+                    />
+                  ) : (
+                    <div className="collab-ai-text">{message.text}</div>
+                  ))}
+                {message.tools.length > 0 && <ToolTraceList traces={message.tools} />}
+                {(message.text || message.role === 'assistant') && (
+                  <div className="collab-ai-msg-actions">
+                    {message.text && (
+                      <button type="button" onClick={() => copyMessage(message)}>
+                        {copiedId === message.id ? 'Copied' : 'Copy'}
+                      </button>
+                    )}
+                    {lastRetryableAssistant(messages)?.id === message.id && (
+                      <button
+                        type="button"
+                        onClick={() => handleRetry(message)}
+                        disabled={busy}
                       >
-                        {tool.summary}
-                      </span>
-                    ))}
+                        Retry
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -581,3 +581,169 @@
   color: var(--amber-500);
   text-align: right;
 }
+
+/* Markdown answers, tool cards, and message actions --------------------- */
+
+.collab-ai-msg-model {
+  font-size: 9px;
+  color: var(--color-fg-muted);
+}
+
+.collab-ai-markdown {
+  white-space: normal;
+}
+
+.collab-ai-markdown > :first-child {
+  margin-top: 0;
+}
+
+.collab-ai-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.collab-ai-markdown p,
+.collab-ai-markdown ul,
+.collab-ai-markdown ol,
+.collab-ai-markdown blockquote {
+  margin: 0 0 6px;
+}
+
+.collab-ai-markdown ul,
+.collab-ai-markdown ol {
+  padding-left: 18px;
+}
+
+.collab-ai-markdown li {
+  margin: 2px 0;
+}
+
+.collab-ai-markdown h1,
+.collab-ai-markdown h2,
+.collab-ai-markdown h3 {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.collab-ai-markdown blockquote {
+  padding-left: 8px;
+  color: var(--color-fg-muted);
+  border-left: 2px solid var(--color-border-default);
+}
+
+.collab-ai-markdown table {
+  width: 100%;
+  margin: 6px 0;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.collab-ai-markdown th,
+.collab-ai-markdown td {
+  padding: 3px 5px;
+  border: 1px solid var(--color-border-default);
+  text-align: left;
+}
+
+.collab-ai-markdown a {
+  color: var(--color-action-primary);
+}
+
+.collab-ai-inline-code {
+  padding: 1px 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background: var(--color-bg-surface-3);
+  border-radius: var(--radius-xs);
+}
+
+.collab-ai-code {
+  margin: 6px 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg-surface-3);
+}
+
+.collab-ai-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px;
+  font-size: 9px;
+  color: var(--color-fg-muted);
+  border-bottom: 1px solid var(--color-border-default);
+}
+
+.collab-ai-code-head button {
+  padding: 0 5px !important;
+  font-size: 9px !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+.collab-ai-code pre {
+  margin: 0;
+  padding: 8px;
+  overflow-x: auto;
+}
+
+.collab-ai-code code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.collab-ai-tool {
+  width: 100%;
+  padding: 3px 7px;
+  font-size: 10px;
+  color: var(--color-fg-muted);
+  background: transparent;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+}
+
+.collab-ai-tool summary {
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collab-ai-tool.is-error summary {
+  color: var(--red-500);
+}
+
+.collab-ai-tool pre {
+  max-height: 180px;
+  margin: 6px 0 2px;
+  padding: 6px;
+  overflow: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  color: var(--color-fg-default);
+  background: var(--color-bg-surface-2);
+  border-radius: var(--radius-xs);
+}
+
+.collab-ai-msg-actions {
+  display: flex;
+  gap: 6px;
+  opacity: 0.6;
+}
+
+.collab-ai-msg:hover .collab-ai-msg-actions,
+.collab-ai-msg-actions:focus-within {
+  opacity: 1;
+}
+
+.collab-ai-msg-actions button {
+  padding: 1px 6px !important;
+  font-size: 9px !important;
+  background: transparent !important;
+}
