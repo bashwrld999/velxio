@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type * as Y from 'yjs';
 import {
   clearChat,
@@ -9,15 +9,19 @@ import {
   saveProvider,
 } from '../../ai/chatStore';
 import { runAiTurn } from '../../ai/agent';
-import { getAiStatus } from '../../ai/provider';
+import { fetchModels, getAiStatus } from '../../ai/provider';
+import { findModel, modelAvailability, modelLabel } from '../../ai/models';
 import type {
+  AiModel,
   AiStatus,
+  ModelList,
   ProviderSettings,
   StoredChatMessage,
 } from '../../ai/types';
 import { colorForName, getDisplayName } from '../../collab/identity';
 import { runEditorCommand } from '../../lib/editorCommands';
 import { useEditorStore } from '../../store/useEditorStore';
+import { AiModelPicker } from './ai/AiModelPicker';
 import './CollabAiPanel.css';
 
 /** True when a saved provider is usable for this panel. */
@@ -29,8 +33,12 @@ export function needsSetup(status: AiStatus, provider: ProviderSettings): boolea
 }
 
 /** True when the composer should accept a send. */
-export function canSend(prompt: string, busy: boolean): boolean {
-  return !busy && prompt.trim().length > 0;
+export function canSend(
+  prompt: string,
+  busy: boolean,
+  modelResolved = true,
+): boolean {
+  return !busy && modelResolved && prompt.trim().length > 0;
 }
 
 const INTRO_KEY = 'velxio.ai.intro.v1';
@@ -52,11 +60,6 @@ function activeGroupId(): string {
   return Object.keys(editor.fileGroups)[0] ?? '';
 }
 
-function modelLabel(status: AiStatus | null, provider: ProviderSettings): string {
-  if (provider.mode === 'custom') return provider.model || 'my provider';
-  return status?.model ?? 'server AI';
-}
-
 interface CollabAiPanelProps {
   doc: Y.Doc;
   projectId: string;
@@ -72,6 +75,10 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [prompt, setPrompt] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [models, setModels] = useState<ModelList | null>(null);
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsError, setModelsError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastSaveRef = useRef(0);
@@ -85,6 +92,35 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       cancelled = true;
     };
   }, []);
+
+  const loadModels = useCallback(async (refresh = false) => {
+    setModelsLoading(true);
+    setModelsError(null);
+    try {
+      setModels(await fetchModels(loadProvider(), { refresh }));
+    } catch (err) {
+      setModelsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setModelsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!open || status === null || needsSetup(status, provider)) return;
+    void loadModels(false);
+    // Selecting a model changes only `provider.model`; the catalog does not
+    // need refetching for that.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, status, provider.mode, provider.baseUrl, provider.apiKey, loadModels]);
+
+  const defaultModel = status?.defaultModel ?? status?.model ?? null;
+  const selectedModel = models ? findModel(models.models, provider.model) : undefined;
+  const modelResolved =
+    modelAvailability(models?.models ?? null, provider.model, defaultModel) !== 'missing';
+  const currentModelName = selectedModel
+    ? modelLabel(selectedModel)
+    : provider.model ||
+      (provider.mode === 'server' ? defaultModel ?? 'Server AI' : 'No model');
 
   useEffect(() => {
     if (!open) return;
@@ -119,7 +155,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
 
   const handleSend = async () => {
     const text = prompt.trim();
-    if (!canSend(prompt, busy)) return;
+    if (!canSend(prompt, busy, modelResolved)) return;
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
@@ -183,8 +219,20 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
 
   const openSettings = () => {
     setDraft(provider);
+    setPickerOpen(false);
     setSettingsOpen(true);
   };
+
+  const saveModel = (model: string, supportsTools: boolean | null) => {
+    const next = { ...provider, model, supportsTools };
+    saveProvider(next);
+    setProvider(next);
+    setPickerOpen(false);
+  };
+
+  const chooseModel = (model: AiModel) => saveModel(model.id, model.tools);
+  const chooseDefault = () => saveModel('', null);
+  const useManualModel = (model: string) => saveModel(model, null);
 
   const saveSettings = () => {
     saveProvider(draft);
@@ -224,7 +272,19 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       <header className="collab-ai-header">
         <div className="collab-ai-title">
           <strong>Your AI</strong>
-          <span className="collab-ai-model">{modelLabel(status, provider)}</span>
+          <button
+            type="button"
+            className="collab-ai-model-btn"
+            onClick={() => {
+              setSettingsOpen(false);
+              setPickerOpen((value) => !value);
+            }}
+            disabled={busy}
+            title="Choose a model"
+          >
+            <span>{currentModelName}</span>
+            <span aria-hidden="true">▾</span>
+          </button>
         </div>
         <div className="collab-ai-header-actions">
           <button type="button" onClick={() => void handleTidy()} disabled={busy} title="Tidy circuit">
@@ -241,6 +301,22 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
           </button>
         </div>
       </header>
+
+      {pickerOpen && !showSettings && (
+        <AiModelPicker
+          list={models}
+          loading={modelsLoading}
+          error={modelsError}
+          selectedId={provider.model}
+          defaultId={provider.mode === 'server' ? defaultModel : null}
+          mode={provider.mode}
+          onSelect={chooseModel}
+          onSelectDefault={chooseDefault}
+          onManualId={useManualModel}
+          onRefresh={() => void loadModels(true)}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
 
       {status === null ? (
         <div className="collab-ai-body">
@@ -345,6 +421,14 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       ) : (
         <>
           <div className="collab-ai-body collab-ai-messages" ref={listRef}>
+            {!modelResolved && (
+              <p className="collab-ai-warn">
+                The saved model is no longer available for this provider.
+                <button type="button" onClick={() => setPickerOpen(true)}>
+                  Choose a model
+                </button>
+              </p>
+            )}
             {messages.length === 0 && (
               <p className="collab-ai-hint">
                 Ask about the code or the circuit, or ask it to build something. Only you
@@ -399,6 +483,11 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
               </div>
             ))}
             {error && <p className="collab-ai-error">{error}</p>}
+            {error && /tool/i.test(error) && (
+              <p className="collab-ai-hint">
+                This model may not support tools; pick a tool-capable model.
+              </p>
+            )}
           </div>
 
           <div className="collab-ai-composer">
@@ -425,7 +514,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                   type="button"
                   className="is-primary"
                   onClick={() => void handleSend()}
-                  disabled={!canSend(prompt, busy)}
+                  disabled={!canSend(prompt, busy, modelResolved)}
                 >
                   Send
                 </button>

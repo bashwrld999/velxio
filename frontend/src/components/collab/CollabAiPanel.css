@@ -317,3 +317,198 @@
     bottom: 72px;
   }
 }
+
+/* Model picker ---------------------------------------------------------- */
+
+.collab-ai-model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 210px;
+  padding: 1px 4px !important;
+  color: var(--color-fg-muted) !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+}
+
+.collab-ai-model-btn:hover:not(:disabled) {
+  color: var(--color-fg-default) !important;
+  background: var(--color-bg-surface-2) !important;
+  border-color: var(--color-border-default) !important;
+}
+
+.collab-ai-model-btn span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collab-ai-picker {
+  position: absolute;
+  top: 54px;
+  left: 8px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: calc(100% - 120px);
+  padding: 10px;
+  background: var(--color-bg-surface-1);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.collab-ai-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.collab-ai-picker-head div {
+  display: flex;
+  gap: 4px;
+}
+
+.collab-ai-search {
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 8px;
+  color: var(--color-fg-default);
+  background: var(--color-bg-surface-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+}
+
+.collab-ai-search:focus {
+  outline: none;
+  border-color: var(--color-action-primary);
+}
+
+.collab-ai-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.collab-ai-model-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  padding: 6px 7px !important;
+  text-align: left;
+  color: var(--color-fg-default) !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  border-radius: var(--radius-xs);
+}
+
+.collab-ai-model-row:hover:not(:disabled) {
+  background: var(--color-bg-surface-2) !important;
+}
+
+.collab-ai-model-row.is-selected {
+  border-color: var(--color-action-primary) !important;
+  background: color-mix(in srgb, var(--color-action-primary) 12%, transparent) !important;
+}
+
+.collab-ai-model-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.collab-ai-check {
+  color: var(--color-action-primary);
+}
+
+.collab-ai-model-meta {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--color-fg-muted);
+}
+
+.collab-ai-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.collab-ai-badge {
+  font-size: 9px;
+  padding: 1px 5px;
+  color: var(--color-fg-muted);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-pill);
+}
+
+.collab-ai-badge.is-warn {
+  color: var(--amber-500);
+  border-color: color-mix(in srgb, var(--amber-500) 45%, transparent);
+}
+
+.collab-ai-picker-manual {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  border-top: 1px solid var(--color-border-default);
+  padding-top: 8px;
+}
+
+.collab-ai-picker-manual label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--color-fg-muted);
+}
+
+.collab-ai-picker-manual input {
+  width: 100%;
+  font: inherit;
+  font-size: 11px;
+  padding: 5px 7px;
+  color: var(--color-fg-default);
+  background: var(--color-bg-surface-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+}
+
+.collab-ai-picker-source {
+  padding-top: 2px;
+  border-top: 1px solid var(--color-border-default);
+}
+
+.collab-ai-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 9px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--amber-500);
+  background: color-mix(in srgb, var(--amber-500) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber-500) 40%, transparent);
+  border-radius: var(--radius-xs);
+}

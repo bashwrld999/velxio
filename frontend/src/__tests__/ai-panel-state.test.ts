@@ -18,6 +18,12 @@ describe('AI panel state', () => {
     expect(canSend('hello', true)).toBe(false);
   });
 
+  it('blocks sending when the remembered model is no longer available', () => {
+    expect(canSend('hello', false, false)).toBe(false);
+    expect(canSend('hello', false, true)).toBe(true);
+    expect(canSend('hello', true, true)).toBe(false);
+  });
+
   it('needs setup when neither the server nor the browser has a provider', () => {
     const server = { enabled: true, model: 'm', customAllowed: true };
     const none = { enabled: false, model: null, customAllowed: true };
