@@ -6,7 +6,7 @@
  * beside it so "bring your own AI" survives a reload.
  */
 
-import type { ProviderSettings, StoredChatMessage } from './types';
+import type { ProviderSettings, StoredChatMessage, Usage } from './types';
 
 export const CHAT_KEEP = 100;
 export const PROVIDER_KEY = 'velxio.ai.provider.v1';
@@ -129,11 +129,115 @@ export function getSessionId(projectId: string): string {
   return generated;
 }
 
+export interface UsageRecord extends Usage {
+  /** Completed turns that reported or estimated tokens. */
+  turns: number;
+  /** Prompt + completion of the last request, for context fill. */
+  lastPrompt: number;
+  lastModel: string | null;
+  /** Per-model totals so switching models can still price the conversation. */
+  byModel: Record<string, { prompt: number; completion: number; cached: number }>;
+}
+
+export const EMPTY_USAGE: UsageRecord = {
+  prompt: 0,
+  completion: 0,
+  cached: 0,
+  total: 0,
+  estimated: false,
+  turns: 0,
+  lastPrompt: 0,
+  lastModel: null,
+  byModel: {},
+};
+
+export function usageKey(projectId: string): string {
+  return `velxio.ai.usage.${projectId}.v1`;
+}
+
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? Math.trunc(value)
+    : 0;
+}
+
+function readModelTotals(
+  raw: unknown,
+): UsageRecord['byModel'] {
+  if (!raw || typeof raw !== 'object') return {};
+  const totals: UsageRecord['byModel'] = {};
+  for (const [model, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const entry = value as Record<string, unknown>;
+    totals[model] = {
+      prompt: count(entry.prompt),
+      completion: count(entry.completion),
+      cached: count(entry.cached),
+    };
+  }
+  return totals;
+}
+
+export function loadUsage(projectId: string): UsageRecord {
+  const raw = read(usageKey(projectId));
+  if (!raw) return { ...EMPTY_USAGE, byModel: {} };
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      prompt: count(parsed.prompt),
+      completion: count(parsed.completion),
+      cached: count(parsed.cached),
+      total: count(parsed.total),
+      estimated: parsed.estimated === true,
+      turns: count(parsed.turns),
+      lastPrompt: count(parsed.lastPrompt),
+      lastModel: typeof parsed.lastModel === 'string' ? parsed.lastModel : null,
+      byModel: readModelTotals(parsed.byModel),
+    };
+  } catch {
+    return { ...EMPTY_USAGE, byModel: {} };
+  }
+}
+
+export function addTurnUsage(
+  projectId: string,
+  input: { model: string; usage: Usage; promptTokens: number },
+): UsageRecord {
+  const current = loadUsage(projectId);
+  const model = input.model || 'unknown';
+  const previous = current.byModel[model] ?? { prompt: 0, completion: 0, cached: 0 };
+  const next: UsageRecord = {
+    prompt: current.prompt + input.usage.prompt,
+    completion: current.completion + input.usage.completion,
+    cached: current.cached + input.usage.cached,
+    total: current.total + input.usage.total,
+    estimated: current.estimated || input.usage.estimated,
+    turns: current.turns + 1,
+    lastPrompt: Math.max(0, Math.trunc(input.promptTokens)),
+    lastModel: model,
+    byModel: {
+      ...current.byModel,
+      [model]: {
+        prompt: previous.prompt + input.usage.prompt,
+        completion: previous.completion + input.usage.completion,
+        cached: previous.cached + input.usage.cached,
+      },
+    },
+  };
+  write(usageKey(projectId), JSON.stringify(next));
+  return next;
+}
+
+export function clearUsage(projectId: string): void {
+  remove(usageKey(projectId));
+}
+
 const DEFAULT_PROVIDER: ProviderSettings = {
   mode: 'server',
   baseUrl: '',
   model: '',
   apiKey: '',
+  supportsTools: null,
 };
 
 export function loadProvider(): ProviderSettings {
@@ -146,6 +250,8 @@ export function loadProvider(): ProviderSettings {
       baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : '',
       model: typeof parsed.model === 'string' ? parsed.model : '',
       apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+      supportsTools:
+        typeof parsed.supportsTools === 'boolean' ? parsed.supportsTools : null,
     };
   } catch {
     return { ...DEFAULT_PROVIDER };
@@ -153,7 +259,14 @@ export function loadProvider(): ProviderSettings {
 }
 
 export function saveProvider(settings: ProviderSettings): void {
-  write(PROVIDER_KEY, JSON.stringify(settings));
+  write(
+    PROVIDER_KEY,
+    JSON.stringify({
+      ...settings,
+      supportsTools:
+        typeof settings.supportsTools === 'boolean' ? settings.supportsTools : null,
+    }),
+  );
 }
 
 export function clearProviderKey(): void {
