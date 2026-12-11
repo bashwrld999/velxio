@@ -37,6 +37,7 @@ import {
   auditWiring,
   type WiringAuditResult,
 } from '../wiringAudit';
+import { verifyCircuitFromStore } from '../../simulation/verify/verifyFromStore';
 import {
   boxesOverlap,
   computeTidyLayout,
@@ -1301,6 +1302,36 @@ export const circuitTools: AgentTool[] = [
         report.complete
           ? `wiring complete (${report.wire_count} wires)`
           : `wiring incomplete: ${report.blocking_issues.length} issue(s)`,
+      );
+    },
+  },
+  {
+    name: 'verify_circuit',
+    description:
+      'Run the electrical pre-flight check on the wired canvas with the ngspice solver: short circuits, source conflicts, LED overcurrent, resistor overpower, over-voltage and missing return paths. Errors mean the circuit would fail or damage a part; warnings are hints. Call before reporting a circuit as done.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    async run(_args, _ctx) {
+      const result = await verifyCircuitFromStore();
+      if (!result) {
+        return ok(
+          JSON.stringify({
+            available: false,
+            message:
+              'Nothing to verify yet: add a board or a supply, or the solver could not converge.',
+          }),
+          'nothing to verify',
+        );
+      }
+      return ok(
+        JSON.stringify({
+          available: true,
+          componentsChecked: result.componentsChecked,
+          errors: result.errors.slice(0, 12),
+          warnings: result.warnings.slice(0, 12),
+        }),
+        result.errors.length > 0
+          ? `${result.errors.length} electrical error(s)`
+          : 'circuit verified',
       );
     },
   },

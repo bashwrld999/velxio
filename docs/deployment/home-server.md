@@ -143,6 +143,11 @@ drives external parts needs a common ground. The compile tool is refused while
 the audit reports blocking issues, so the model has to finish the circuit
 instead of writing firmware around a half-wired canvas.
 
+It can then run the same electrical pre-flight the Run button uses
+(`verify_circuit`): an ngspice solve that flags LED overcurrent, short
+circuits, source conflicts, resistor overpower and missing return paths. The
+prompt asks it to clear those errors before reporting a circuit as finished.
+
 There are two ways to configure it:
 
 1. **Each person brings their own AI.** Open the drawer, choose "Use my own

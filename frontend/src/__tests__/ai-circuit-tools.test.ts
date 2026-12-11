@@ -118,8 +118,13 @@ vi.mock('../utils/wireUtils', () => ({
   previewElbow: vi.fn(() => ({ x: 5, y: 6 })),
 }));
 
+vi.mock('../simulation/verify/verifyFromStore', () => ({
+  verifyCircuitFromStore: vi.fn(async () => null),
+}));
+
 import { boardPinPosition } from '../utils/boardGeometry';
 import { compileCode } from '../services/compilation';
+import { verifyCircuitFromStore } from '../simulation/verify/verifyFromStore';
 import { circuitTools } from '../ai/tools/circuit';
 
 const run = (name: string, args: unknown) =>
@@ -345,6 +350,34 @@ describe('circuit tools', () => {
     const report = JSON.parse(result.ok ? result.content : '{}');
     expect(report.complete).toBe(false);
     expect(report.boards_without_ground).toContain('uno');
+  });
+
+  it('reports electrical errors from the verifier', async () => {
+    vi.mocked(verifyCircuitFromStore).mockResolvedValueOnce({
+      errors: [
+        {
+          severity: 'error',
+          code: 'led-overcurrent',
+          componentId: 'led_1',
+          message: 'LED led_1 is carrying 45 mA — above the 20 mA maximum.',
+        },
+      ],
+      warnings: [],
+      componentsChecked: 2,
+    });
+    const result = await run('verify_circuit', {});
+    expect(result.ok).toBe(true);
+    const report = JSON.parse(result.ok ? result.content : '{}');
+    expect(report.available).toBe(true);
+    expect(report.errors[0].code).toBe('led-overcurrent');
+    expect(verifyCircuitFromStore).toHaveBeenCalled();
+  });
+
+  it('treats an unanalysable canvas as nothing to verify', async () => {
+    vi.mocked(verifyCircuitFromStore).mockResolvedValueOnce(null);
+    const result = await run('verify_circuit', {});
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(result.ok ? result.content : '{}').available).toBe(false);
   });
 
   it('adds a real board with add_board', async () => {
