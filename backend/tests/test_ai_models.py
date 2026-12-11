@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 from fastapi import FastAPI
@@ -181,3 +183,98 @@ def test_models_custom_provider_validates_url():
         json={"provider": {"base_url": "http://localhost:11434/v1"}},
     )
     assert response.status_code == 422
+
+
+def test_chat_honors_requested_model_when_cached(monkeypatch):
+    server_env(monkeypatch)
+    chat_body = {}
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}]})
+        chat_body.update(json.loads(request.content))
+        return httpx.Response(
+            200, stream=httpx.ByteStream(b"data: [DONE]\n\n")
+        )
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    assert client.post("/api/ai/models", json={}).status_code == 200
+    response = client.post(
+        "/api/ai/chat",
+        json={"messages": [{"role": "user", "content": "hi"}], "model": "b"},
+    )
+    assert response.status_code == 200
+    assert chat_body["model"] == "b"
+
+
+def test_chat_rejects_model_missing_from_cached_list(monkeypatch):
+    server_env(monkeypatch)
+    calls = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "a"}, {"id": "b"}]})
+        calls.append(request)
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    assert client.post("/api/ai/models", json={}).status_code == 200
+    response = client.post(
+        "/api/ai/chat",
+        json={"messages": [{"role": "user", "content": "hi"}], "model": "z"},
+    )
+    assert response.status_code == 422
+    assert "not available" in response.json()["detail"]
+    assert calls == []
+
+
+def test_chat_allowlist_rejects_other_models(monkeypatch):
+    server_env(monkeypatch)
+    monkeypatch.setenv("VELXIO_AI_MODELS", "a")
+    chat_body = {}
+
+    def handler(request):
+        chat_body.update(json.loads(request.content))
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    rejected = client.post(
+        "/api/ai/chat",
+        json={"messages": [{"role": "user", "content": "hi"}], "model": "b"},
+    )
+    assert rejected.status_code == 422
+    accepted = client.post(
+        "/api/ai/chat",
+        json={"messages": [{"role": "user", "content": "hi"}], "model": "a"},
+    )
+    assert accepted.status_code == 200
+    assert chat_body["model"] == "a"
+
+
+def test_chat_adds_stream_options_and_retries_without_it(monkeypatch):
+    server_env(monkeypatch)
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body)
+        if "stream_options" in body:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "stream_options is not supported"}},
+            )
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/chat",
+        json={"messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert response.status_code == 200
+    assert len(seen) == 2
+    assert seen[0]["stream_options"] == {"include_usage": True}
+    assert "stream_options" not in seen[1]

@@ -45,6 +45,7 @@ def test_status_disabled_without_config():
     assert client.get("/api/ai/status").json() == {
         "enabled": False,
         "model": None,
+        "defaultModel": None,
         "customAllowed": True,
     }
 
@@ -78,13 +79,13 @@ def test_server_default_forces_model_and_key(monkeypatch):
     assert client.get("/api/ai/status").json() == {
         "enabled": True,
         "model": "test/model",
+        "defaultModel": "test/model",
         "customAllowed": True,
     }
     response = client.post(
         "/api/ai/chat",
         json={
             "messages": [{"role": "user", "content": "hi"}],
-            "model": "client/expensive",
             "max_tokens": 999999,
         },
     )

@@ -79,6 +79,9 @@ class ChatRequest(BaseModel):
     # panel supplies one; the proxy generates one if an older client does not.
     session_id: str | None = None
     provider: CustomProvider | None = None
+    # Server mode only: the model chosen in the picker. Ignored for a custom
+    # provider, which carries its own model in `provider.model`.
+    model: str | None = None
 
 
 class ModelsRequest(BaseModel):
@@ -198,6 +201,47 @@ def _provider_headers(
 
 def _cache_key(base_url: str, api_key: str) -> tuple[str, str]:
     return base_url, hashlib.sha256(api_key.encode()).hexdigest()[:16]
+
+
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$")
+
+
+def _cached_model_ids(base_url: str, api_key: str) -> set[str] | None:
+    """Model ids from a live cache entry; None when there is nothing usable.
+
+    Chat never fetches to validate a model, so a cold cache means the id is
+    checked by pattern and the provider has the final word.
+    """
+    entry = _models_cache.get(_cache_key(base_url, api_key))
+    if entry is None or entry[2] is not None or entry[0] <= time.monotonic():
+        return None
+    return {model["id"] for model in entry[1] or []}
+
+
+def _choose_model(
+    requested: str | None, default: str, base_url: str, api_key: str
+) -> str:
+    if requested is None or not requested.strip():
+        return default
+    requested = requested.strip()
+    if not _MODEL_ID_RE.fullmatch(requested):
+        raise HTTPException(status_code=422, detail="That model id is not valid.")
+
+    allow = model_allowlist()
+    if allow:
+        if requested != default and requested not in allow:
+            raise HTTPException(
+                status_code=422, detail="That model is not allowed on this server."
+            )
+        return requested
+
+    cached = _cached_model_ids(base_url, api_key)
+    if cached is not None and requested not in cached:
+        raise HTTPException(
+            status_code=422,
+            detail="That model is not available for this provider.",
+        )
+    return requested
 
 
 def _number(value: Any) -> float | None:
@@ -389,6 +433,7 @@ async def ai_status() -> dict[str, Any]:
     return {
         "enabled": cfg is not None,
         "model": cfg.model if cfg is not None else None,
+        "defaultModel": cfg.model if cfg is not None else None,
         "customAllowed": True,
     }
 
@@ -433,12 +478,46 @@ async def ai_models(request: Request, body: ModelsRequest) -> dict[str, Any]:
     }
 
 
+async def _send_streaming(
+    client: httpx.AsyncClient,
+    url: str,
+    payload: dict[str, Any],
+    headers: dict[str, str],
+) -> tuple[httpx.Response, bytes | None]:
+    """Send the streaming request, retrying once without stream_options.
+
+    Some OpenAI-compatible providers reject stream_options with a 400. The
+    retry keeps those providers working; the returned body is the already-read
+    error for the caller when no retry applied.
+    """
+    request = client.build_request("POST", url, json=payload, headers=headers)
+    upstream = await client.send(request, stream=True)
+    if upstream.status_code not in (400, 422):
+        return upstream, None
+
+    body = (await upstream.aread())[:65_536]
+    lowered = body.lower()
+    if b"stream_options" not in lowered and b"include_usage" not in lowered:
+        return upstream, body
+
+    await upstream.aclose()
+    retry_payload = {key: value for key, value in payload.items() if key != "stream_options"}
+    request = client.build_request("POST", url, json=retry_payload, headers=headers)
+    upstream = await client.send(request, stream=True)
+    return upstream, None
+
+
 @router.post("/chat")
 async def ai_chat(request: Request, body: ChatRequest) -> Response:
     global _in_flight
 
     _validate(body)
-    base_url, api_key, model, max_tokens, timeout, concurrent, rpm = _resolve(body.provider)
+    base_url, api_key, default_model, max_tokens, timeout, concurrent, rpm = _resolve(
+        body.provider
+    )
+    model = default_model if body.provider is not None else _choose_model(
+        body.model, default_model, base_url, api_key
+    )
 
     _check_rate(_client_ip(request), rpm)
 
@@ -450,35 +529,23 @@ async def ai_chat(request: Request, body: ChatRequest) -> Response:
         "messages": body.messages,
         "stream": True,
         "max_tokens": max_tokens,
+        "stream_options": {"include_usage": True},
     }
     if body.tools:
         payload["tools"] = body.tools
     if body.temperature is not None:
         payload["temperature"] = max(0.0, min(2.0, body.temperature))
 
-    headers = {
-        "Content-Type": "application/json",
-        # OpenCode Go asks clients to identify themselves instead of using a
-        # generic SDK/HTTP-library user agent.
-        "User-Agent": "velxio-ai-panel/1.0",
-    }
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    if _is_opencode_host(base_url):
-        # Stable per-conversation id for routing and prompt-cache affinity.
-        headers["x-opencode-session"] = (
-            (body.session_id or "").strip() or secrets.token_hex(16)
-        )
+    headers = _provider_headers(base_url, api_key, body.session_id)
 
     client = _client_factory(
         timeout=httpx.Timeout(connect=15.0, read=timeout, write=60.0, pool=15.0)
     )
     _in_flight += 1
     try:
-        upstream_request = client.build_request(
-            "POST", f"{base_url}/chat/completions", json=payload, headers=headers
+        upstream, preloaded = await _send_streaming(
+            client, f"{base_url}/chat/completions", payload, headers
         )
-        upstream = await client.send(upstream_request, stream=True)
     except HTTPException:
         _in_flight = max(0, _in_flight - 1)
         await client.aclose()
@@ -489,7 +556,7 @@ async def ai_chat(request: Request, body: ChatRequest) -> Response:
         raise HTTPException(status_code=502, detail=f"The AI provider could not be reached: {exc}")
 
     if upstream.status_code >= 400:
-        data = (await upstream.aread())[:65_536]
+        data = preloaded if preloaded is not None else (await upstream.aread())[:65_536]
         media_type = upstream.headers.get("content-type", "application/json")
         await upstream.aclose()
         await client.aclose()
