@@ -31,7 +31,12 @@ import { useEditorStore } from '../../store/useEditorStore';
 import { AiModelPicker } from './ai/AiModelPicker';
 import { TokenCounter } from './ai/TokenCounter';
 import { contextFill } from '../../ai/usageFormat';
-import { lastRetryableAssistant, toolSupportHint } from '../../ai/chatActions';
+import {
+  lastRetryableAssistant,
+  lastRevertibleAssistant,
+  toolSupportHint,
+} from '../../ai/chatActions';
+import { revertTurnJournal } from '../../ai/turnJournal';
 import { recallPrompt, userPrompts } from '../../ai/promptHistory';
 import { ChatMarkdown } from './ai/ChatMarkdown';
 import { ToolTraceList } from './ai/ToolTraceList';
@@ -95,6 +100,8 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [usage, setUsage] = useState(() => loadUsage(projectId));
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [revertId, setRevertId] = useState<string | null>(null);
+  const [revertNotice, setRevertNotice] = useState<string | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -161,6 +168,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       (provider.mode === 'server' ? defaultModel ?? 'Server AI' : 'No model');
   const contextUsage = contextFill(usage.lastPrompt, selectedModel?.context ?? null);
   const lastMessage = messages[messages.length - 1];
+  const lastRevertible = lastRevertibleAssistant(messages);
   const toolHint =
     toolSupportHint(error) ??
     (lastMessage?.role === 'assistant' && lastMessage.status === 'error'
@@ -246,6 +254,8 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   ) => {
     const controller = new AbortController();
     abortRef.current = controller;
+    setRevertId(null);
+    setRevertNotice(null);
     startedAtRef.current = Date.now();
     setElapsed(0);
     setBusy(true);
@@ -321,6 +331,27 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     void sendPrompt('', history, true);
   };
 
+  const handleRevert = (message: StoredChatMessage) => {
+    if (busy || !message.journal) return;
+    const result = revertTurnJournal(doc, message.journal);
+    const next = messages.map((entry) =>
+      entry.id === message.id
+        ? { ...entry, journal: undefined, reverted: true }
+        : entry,
+    );
+    saveChat(projectId, next);
+    setMessages(next);
+    setRevertId(null);
+    const count = result.restored === 1 ? '1 change' : `${result.restored} changes`;
+    setRevertNotice(
+      result.skipped.length > 0
+        ? `Reverted ${count}; kept ${result.skipped.length} edited since: ${result.skipped
+            .slice(0, 3)
+            .join(', ')}${result.skipped.length > 3 ? '…' : ''}.`
+        : `Reverted ${count}.`,
+    );
+  };
+
   const copyMessage = (message: StoredChatMessage) => {
     void navigator.clipboard
       ?.writeText(message.text)
@@ -346,6 +377,8 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     clearUsage(projectId);
     setMessages([]);
     setUsage(loadUsage(projectId));
+    setRevertId(null);
+    setRevertNotice(null);
     setError(null);
   };
 
@@ -628,6 +661,9 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                   {message.status === 'stopped' && (
                     <span className="collab-ai-status">stopped</span>
                   )}
+                  {message.reverted && (
+                    <span className="collab-ai-status">reverted</span>
+                  )}
                 </div>
                 {message.role === 'assistant' && message.model && (
                   <span className="collab-ai-msg-model">{message.model}</span>
@@ -658,10 +694,31 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                         Retry
                       </button>
                     )}
+                    {lastRevertible?.id === message.id && (
+                      <button
+                        type="button"
+                        onClick={() => setRevertId(message.id)}
+                        disabled={busy}
+                      >
+                        Revert turn
+                      </button>
+                    )}
+                  </div>
+                )}
+                {revertId === message.id && (
+                  <div className="collab-ai-revert-confirm">
+                    <span>Revert this turn? Changes made since are kept.</span>
+                    <button type="button" onClick={() => handleRevert(message)}>
+                      Revert
+                    </button>
+                    <button type="button" onClick={() => setRevertId(null)}>
+                      Cancel
+                    </button>
                   </div>
                 )}
               </div>
             ))}
+            {revertNotice && <p className="collab-ai-hint">{revertNotice}</p>}
             {error && <p className="collab-ai-error">{error}</p>}
             {toolHint && <p className="collab-ai-hint">{toolHint}</p>}
             {!atBottom && (

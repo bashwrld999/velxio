@@ -10,6 +10,8 @@ export function canRetry(message: StoredChatMessage): boolean {
   if (message.role !== 'assistant' || message.status === 'streaming') {
     return false;
   }
+  // A reverted turn left the project as it was before it started.
+  if (message.reverted === true) return true;
   if (message.mutated === true) return false;
   // Answers saved before `mutated` existed still say what they ran.
   if (
@@ -37,4 +39,18 @@ export function lastRetryableAssistant(
 ): StoredChatMessage | null {
   const last = messages[messages.length - 1];
   return last && canRetry(last) ? last : null;
+}
+
+/** The latest answer that still has an un-reverted journal. */
+export function lastRevertibleAssistant(
+  messages: StoredChatMessage[],
+): StoredChatMessage | null {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== 'assistant') continue;
+    return message.journal && !message.reverted && message.status !== 'streaming'
+      ? message
+      : null;
+  }
+  return null;
 }

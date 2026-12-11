@@ -806,3 +806,16 @@
   border-radius: var(--radius-pill) !important;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
+
+.collab-ai-revert-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 10px;
+  color: var(--amber-500);
+  background: color-mix(in srgb, var(--amber-500) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--amber-500) 40%, transparent);
+  border-radius: var(--radius-xs);
+}

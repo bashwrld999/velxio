@@ -14,6 +14,7 @@ vi.mock('../ai/tools', () => ({
 
 import { runAiTurn } from '../ai/agent';
 import { clearUsage, loadUsage } from '../ai/chatStore';
+import { useEditorStore } from '../store/useEditorStore';
 
 const provider = { mode: 'server' as const, baseUrl: '', model: '', apiKey: '' };
 
@@ -428,6 +429,70 @@ describe('runAiTurn', () => {
     expect(duringTool?.find((message) => message.role === 'assistant')?.mutated).toBe(
       true,
     );
+  });
+
+  it('journals the file a tool changed so the turn can be reverted', async () => {
+    const doc = new Y.Doc();
+    useEditorStore.setState({
+      activeGroupId: 'g1',
+      fileGroups: {
+        g1: [{ id: 'f1', name: 'sketch.ino', content: 'old', modified: false }],
+      },
+      files: [{ id: 'f1', name: 'sketch.ino', content: 'old', modified: false }],
+    });
+    let request = 0;
+    const stream = async function* () {
+      request++;
+      if (request === 1) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'write_file',
+              arguments: '{"path":"sketch.ino","content":"new"}',
+            },
+          ],
+        };
+      } else {
+        yield { content: 'written' };
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async () => {
+      useEditorStore.setState((state) => ({
+        files: [{ id: 'f1', name: 'sketch.ino', content: 'new', modified: false }],
+        fileGroups: {
+          ...state.fileGroups,
+          g1: [{ id: 'f1', name: 'sketch.ino', content: 'new', modified: false }],
+        },
+      }));
+      return { ok: true as const, content: '{}', summary: 'wrote sketch.ino' };
+    });
+
+    try {
+      const messages = await runAiTurn({
+        doc,
+        projectId: 'p1',
+        groupId: 'g1',
+        author: 'A',
+        prompt: 'write it',
+        messages: [],
+        provider,
+        signal: new AbortController().signal,
+        onChange: () => {},
+        stream: stream as never,
+        execute: execute as never,
+      });
+
+      expect(messages[1].journal?.files[0]).toMatchObject({
+        action: 'update',
+        id: 'f1',
+        before: 'old',
+      });
+    } finally {
+      useEditorStore.setState({ fileGroups: {}, files: [] });
+    }
   });
 
   it('does not mark a text-only answer as mutated', async () => {

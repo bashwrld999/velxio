@@ -12,7 +12,15 @@ import { addTurnUsage, getSessionId, trimMessages } from './chatStore';
 import {
   CIRCUIT_MUTATION_TOOLS,
   FILE_MUTATION_TOOLS,
+  PROJECT_MUTATION_TOOLS,
 } from './mutationTools';
+import {
+  captureTurnState,
+  diffTurnState,
+  hasJournalChanges,
+  mergeTurnJournal,
+  trimTurnJournal,
+} from './turnJournal';
 import { buildProviderMessages, buildSystemPrompt } from './prompt';
 import { streamCompletion } from './provider';
 import { executeTool, toolDefinitions } from './tools';
@@ -21,6 +29,7 @@ import type {
   ProviderSettings,
   StoredChatMessage,
   ToolTrace,
+  TurnJournal,
   Usage,
 } from './types';
 
@@ -129,6 +138,8 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
     estimated: false,
   };
   let lastRequestUsage: Usage | null = null;
+  const journal: TurnJournal = { files: [], circuit: [] };
+  const journaledTools = new Set([...PROJECT_MUTATION_TOOLS, 'tidy_circuit']);
   let compiledSinceChange = false;
   let verifiedSinceChange = false;
   let ranSinceChange = false;
@@ -307,10 +318,18 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
       });
 
       for (const call of calls) {
+        const journaled = journaledTools.has(call.name);
+        const before = journaled ? captureTurnState(options.groupId) : null;
         const result = await execute(call.name, call.arguments, {
           doc: options.doc,
           groupId: options.groupId,
         });
+        if (before) {
+          mergeTurnJournal(
+            journal,
+            diffTurnState(before, captureTurnState(options.groupId), options.groupId),
+          );
+        }
         const trace: ToolTrace = {
           name: call.name,
           summary: result.ok ? result.summary : result.error,
@@ -405,6 +424,9 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
       turnUsage.estimated = true;
     }
     assistant.mutated = mutated;
+    if (hasJournalChanges(journal)) {
+      assistant.journal = trimTurnJournal(journal) ?? undefined;
+    }
     if (turnUsage.total > 0) {
       assistant.usage = { ...turnUsage };
       addTurnUsage(options.projectId, {

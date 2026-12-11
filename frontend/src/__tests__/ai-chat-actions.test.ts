@@ -3,6 +3,7 @@ import {
   TOOL_SUPPORT_HINT,
   canRetry,
   lastRetryableAssistant,
+  lastRevertibleAssistant,
   toolSupportHint,
 } from '../ai/chatActions';
 import type { StoredChatMessage } from '../ai/types';
@@ -33,6 +34,10 @@ describe('canRetry', () => {
     expect(canRetry(message())).toBe(true);
     expect(canRetry(message({ status: 'error' }))).toBe(true);
     expect(canRetry(message({ status: 'stopped', mutated: false }))).toBe(true);
+  });
+
+  it('allows retry again after the turn was reverted', () => {
+    expect(canRetry(message({ mutated: true, reverted: true }))).toBe(true);
   });
 
   it('treats an older saved answer with a mutating tool as mutated', () => {
@@ -74,5 +79,29 @@ describe('toolSupportHint', () => {
     expect(toolSupportHint('provider rejected tools')).toBe(TOOL_SUPPORT_HINT);
     expect(toolSupportHint('401 bad key')).toBeNull();
     expect(toolSupportHint(null)).toBeNull();
+  });
+});
+
+describe('lastRevertibleAssistant', () => {
+  it('returns the latest answer only when it still has a journal', () => {
+    const journal = { files: [], circuit: [] };
+    const withJournal = message({ id: 'a1', journal });
+    expect(lastRevertibleAssistant([message({ role: 'user', id: 'u1' }), withJournal])?.id).toBe(
+      'a1',
+    );
+    expect(lastRevertibleAssistant([message({ id: 'a1' })])).toBeNull();
+    expect(
+      lastRevertibleAssistant([message({ id: 'a1', journal, reverted: true })]),
+    ).toBeNull();
+  });
+
+  it('ignores a later user turn with no answer yet', () => {
+    const journal = { files: [], circuit: [] };
+    expect(
+      lastRevertibleAssistant([
+        message({ id: 'a1', journal }),
+        message({ role: 'user', id: 'u2' }),
+      ])?.id,
+    ).toBe('a1');
   });
 });

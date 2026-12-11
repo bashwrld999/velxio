@@ -194,6 +194,12 @@ that do not report usage get a character estimate marked `~`. When the last
 request used 80% or more of the selected model's context window, the drawer
 suggests starting a new chat instead of silently truncating.
 
+After a turn that changed the project, the latest answer offers **Revert
+turn**. It restores only what that turn changed. If you or the other person
+edited an item since, that item is kept and the drawer reports it, so a revert
+never overwrites a concurrent edit. Journals are local to the browser and
+capped; a turn whose journal is too large simply does not offer Revert.
+
 Common base URLs:
 
 | Provider | Base URL | Notes |

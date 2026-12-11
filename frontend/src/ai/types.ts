@@ -57,6 +57,40 @@ export interface StoredChatMessage {
   usage?: Usage;
   /** True when the turn changed the shared circuit or files. */
   mutated?: boolean;
+  /** What the turn changed, so it can be reverted selectively. */
+  journal?: TurnJournal;
+  /** True once the person reverted this turn. */
+  reverted?: boolean;
+}
+
+/** One file changed during an AI turn. */
+export interface FileTurnChange {
+  action: 'add' | 'update' | 'remove';
+  id: string;
+  name: string;
+  groupId: string;
+  order: number;
+  /** Content before the turn; null when the turn created the file. */
+  before: string | null;
+  /** Hash of the content the turn left; null when the turn deleted the file. */
+  afterHash: string | null;
+  /** The pre-turn content was too large to keep, so revert must skip it. */
+  beforeOmitted?: boolean;
+}
+
+/** One circuit item changed during an AI turn. */
+export interface CircuitTurnChange {
+  kind: 'component' | 'wire' | 'board';
+  action: 'add' | 'update' | 'remove';
+  id: string;
+  /** Authored state before/after the change; null for an end that did not exist. */
+  before: unknown | null;
+  after: unknown | null;
+}
+
+export interface TurnJournal {
+  files: FileTurnChange[];
+  circuit: CircuitTurnChange[];
 }
 
 export interface ProviderSettings {
