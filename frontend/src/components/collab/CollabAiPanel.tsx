@@ -32,6 +32,17 @@ export function canSend(prompt: string, busy: boolean): boolean {
   return !busy && prompt.trim().length > 0;
 }
 
+const INTRO_KEY = 'velxio.ai.intro.v1';
+
+/** Open the drawer once per browser so the entry point is discoverable. */
+function openOnFirstVisit(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && !localStorage.getItem(INTRO_KEY);
+  } catch {
+    return false;
+  }
+}
+
 function activeGroupId(): string {
   const editor = useEditorStore.getState();
   for (const [groupId, files] of Object.entries(editor.fileGroups)) {
@@ -51,7 +62,7 @@ interface CollabAiPanelProps {
 }
 
 export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openOnFirstVisit);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [provider, setProvider] = useState<ProviderSettings>(() => loadProvider());
@@ -73,6 +84,15 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    try {
+      localStorage.setItem(INTRO_KEY, '1');
+    } catch {
+      // private mode: the drawer still works, it just opens next time too
+    }
+  }, [open]);
 
   useEffect(() => {
     setMessages(loadChat(projectId));

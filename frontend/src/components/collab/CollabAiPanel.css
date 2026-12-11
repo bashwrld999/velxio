@@ -2,27 +2,33 @@
 
 .collab-ai-tab {
   position: fixed;
-  right: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: var(--z-sticky);
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  letter-spacing: 0.08em;
-  font-size: 11px;
+  right: 16px;
+  bottom: 72px;
+  z-index: 8000;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
   font-weight: 600;
-  padding: 12px 6px;
-  color: var(--color-fg-default);
-  background: var(--color-bg-surface-2);
-  border: 1px solid var(--color-border-default);
-  border-right: none;
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  letter-spacing: 0.02em;
+  padding: 9px 14px;
+  color: var(--color-action-primary-fg);
+  background: var(--color-action-primary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
   cursor: pointer;
 }
 
+.collab-ai-tab::before {
+  content: '✦';
+  font-size: 13px;
+  line-height: 1;
+}
+
 .collab-ai-tab:hover {
-  background: var(--color-bg-surface-3);
-  color: var(--color-action-primary);
+  background: var(--color-action-primary-hover);
 }
 
 .collab-ai-drawer {
@@ -30,7 +36,9 @@
   top: 0;
   right: 0;
   bottom: 0;
-  z-index: var(--z-overlay);
+  /* Above the editor header (100), canvas controls (up to 7000) and the
+   * pro agent chat (8000); below modals (9000+). */
+  z-index: 8001;
   width: min(380px, 100vw);
   display: flex;
   flex-direction: column;
@@ -305,14 +313,7 @@
   }
 
   .collab-ai-tab {
-    top: auto;
-    bottom: 18px;
     right: 14px;
-    transform: none;
-    writing-mode: horizontal-tb;
-    padding: 10px 14px;
-    border-radius: var(--radius-pill);
-    border-right: 1px solid var(--color-border-default);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+    bottom: 72px;
   }
 }

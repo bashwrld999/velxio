@@ -124,6 +124,11 @@ their own provider, model, and API key. The conversation is private to that
 browser; the code and circuit edits are shared, so you both see the assistant's
 changes live. Nothing is stored on the server except the forwarded request.
 
+The entry point is the **✦ AI** pill at the bottom-right of a collaborative
+project page (`/projects/<id>`); the drawer opens once by itself on first use so
+the setup card is visible. It is not on the standalone editor (`/`), which has
+no shared document for the assistant to edit.
+
 There are two ways to configure it:
 
 1. **Each person brings their own AI.** Open the drawer, choose "Use my own
