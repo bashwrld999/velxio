@@ -17,7 +17,7 @@ export interface AiModelPickerProps {
 }
 
 /** `1000000` -> `1M`, `128000` -> `128k`. */
-export function formatContext(context: number | null): string | null {
+function formatContext(context: number | null): string | null {
   if (!context || context <= 0) return null;
   if (context >= 1_000_000) {
     const value = context / 1_000_000;
@@ -28,7 +28,7 @@ export function formatContext(context: number | null): string | null {
 }
 
 /** `$0.15 / $0.6 per 1M`, or null when the provider gave no prices. */
-export function formatPrice(
+function formatPrice(
   inputPrice: number | null,
   outputPrice: number | null,
 ): string | null {
