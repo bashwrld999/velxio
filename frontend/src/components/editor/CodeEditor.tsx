@@ -286,7 +286,13 @@ export const CodeEditor = () => {
           setMonacoApi(monaco);
         }}
         onChange={(value) => {
-          if (activeFileId) setFileContent(activeFileId, value || '');
+          if (!activeFileId) return;
+          // A remote Y.Text delta is being applied to the model. Its
+          // intermediate states (e.g. the empty model between a whole-file
+          // delete and insert) must not be written back; the file bridge
+          // updates the store from the document itself.
+          if (bindingRef.current?.isApplyingRemote) return;
+          setFileContent(activeFileId, value || '');
         }}
         options={{
           // In a shared file, Monaco's native right-click Undo would undo

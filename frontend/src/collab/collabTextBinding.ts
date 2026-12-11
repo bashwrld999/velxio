@@ -45,6 +45,12 @@ export class CollabTextBinding {
   private readonly monaco: Monaco;
   private locked = false;
   private applyingRemote = false;
+  /** True while a remote Y.Text delta is being applied to the Monaco model.
+   *  The editor's onChange must not forward that intermediate model state back
+   *  into the document (it echoes a delete/insert mid-delta). */
+  get isApplyingRemote(): boolean {
+    return this.applyingRemote;
+  }
   private savedSelections = new Map<MonacoEditor.IStandaloneCodeEditor, RelativeSelection>();
   private decorations: string[] = [];
   private styleEl: HTMLStyleElement;

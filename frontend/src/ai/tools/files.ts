@@ -99,6 +99,37 @@ function validName(path: string): boolean {
   );
 }
 
+/**
+ * Replace a Y.Text's content by changing only the differing middle. A
+ * whole-document delete+insert makes Monaco apply two intermediate states
+ * (empty, then full) for one edit; a prefix/suffix diff keeps the delta small
+ * and the editor stable.
+ */
+function replaceText(text: Y.Text, content: string, doc: Y.Doc): void {
+  const current = text.toString();
+  if (current === content) return;
+
+  let start = 0;
+  const shared = Math.min(current.length, content.length);
+  while (start < shared && current[start] === content[start]) start += 1;
+
+  let oldEnd = current.length;
+  let newEnd = content.length;
+  while (
+    oldEnd > start &&
+    newEnd > start &&
+    current[oldEnd - 1] === content[newEnd - 1]
+  ) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+
+  doc.transact(() => {
+    if (oldEnd > start) text.delete(start, oldEnd - start);
+    if (newEnd > start) text.insert(start, content.slice(start, newEnd));
+  });
+}
+
 export const fileTools: AgentTool[] = [
   {
     name: 'list_files',
@@ -177,10 +208,7 @@ export const fileTools: AgentTool[] = [
 
       const existing = resolve(ctx.doc, path, ctx.groupId);
       if (existing) {
-        ctx.doc.transact(() => {
-          existing.text.delete(0, existing.text.length);
-          if (content) existing.text.insert(0, content);
-        });
+        replaceText(existing.text, content, ctx.doc);
         return ok(
           JSON.stringify({ path: existing.meta.name, size: content.length }),
           `wrote ${existing.meta.name}`,

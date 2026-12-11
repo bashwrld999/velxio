@@ -79,6 +79,17 @@ describe('file tools', () => {
     expect((missing as { error: string }).error).toContain('sketch.ino');
   });
 
+  it('replaces an existing file without duplicating its content', async () => {
+    const doc = docWith({ 'sketch.ino': 'old content\n' });
+    const result = await run(
+      'write_file',
+      { path: 'sketch.ino', content: '// Blink\nvoid setup() {}\n' },
+      doc,
+    );
+    expect(result.ok).toBe(true);
+    expect(textOf(doc, 'sketch.ino')).toBe('// Blink\nvoid setup() {}\n');
+  });
+
   it('reports the current files when a path is stale', async () => {
     const doc = docWith({ 'sketch.ino': '' });
     const result = await run('read_file', { path: 'old-name.ino' }, doc);
