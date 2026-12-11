@@ -747,3 +747,62 @@
   font-size: 9px !important;
   background: transparent !important;
 }
+
+/* Queue, working state, starters, and jump-to-latest -------------------- */
+
+.collab-ai-queued,
+.collab-ai-working {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  font-size: 10px;
+  color: var(--color-fg-muted);
+  background: var(--color-bg-surface-2);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-xs);
+}
+
+.collab-ai-queued span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collab-ai-working {
+  color: var(--color-fg-default);
+}
+
+.collab-ai-working-step {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-fg-muted);
+}
+
+.collab-ai-starters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.collab-ai-starters button {
+  font-size: 10px !important;
+  padding: 3px 8px !important;
+  border-radius: var(--radius-pill) !important;
+}
+
+.collab-ai-jump {
+  position: sticky;
+  bottom: 0;
+  align-self: center;
+  margin-top: 4px;
+  font-size: 10px !important;
+  padding: 3px 9px !important;
+  border-radius: var(--radius-pill) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}

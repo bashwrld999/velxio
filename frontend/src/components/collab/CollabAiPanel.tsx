@@ -27,6 +27,7 @@ import { AiModelPicker } from './ai/AiModelPicker';
 import { TokenCounter } from './ai/TokenCounter';
 import { contextFill } from '../../ai/usageFormat';
 import { lastRetryableAssistant } from '../../ai/chatActions';
+import { recallPrompt, userPrompts } from '../../ai/promptHistory';
 import { ChatMarkdown } from './ai/ChatMarkdown';
 import { ToolTraceList } from './ai/ToolTraceList';
 import './CollabAiPanel.css';
@@ -88,6 +89,13 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [usage, setUsage] = useState(() => loadUsage(projectId));
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [queued, setQueued] = useState<string | null>(null);
+  const [historyIndex, setHistoryIndex] = useState<number | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+  const [atBottom, setAtBottom] = useState(true);
+  const startedAtRef = useRef(0);
+  const messagesRef = useRef(messages);
+  const queuedRef = useRef<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastSaveRef = useRef(0);
@@ -131,6 +139,11 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     : provider.model ||
       (provider.mode === 'server' ? defaultModel ?? 'Server AI' : 'No model');
   const contextUsage = contextFill(usage.lastPrompt, selectedModel?.context ?? null);
+  const lastMessage = messages[messages.length - 1];
+  const currentStep =
+    lastMessage?.role === 'assistant'
+      ? lastMessage.tools[lastMessage.tools.length - 1]?.summary
+      : undefined;
 
   useEffect(() => {
     if (!open) return;
@@ -149,14 +162,50 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   }, [open]);
 
   useEffect(() => {
-    setMessages(loadChat(projectId));
+    const loaded = loadChat(projectId);
+    messagesRef.current = loaded;
+    setMessages(loaded);
     setUsage(loadUsage(projectId));
   }, [projectId]);
 
   useEffect(() => {
-    const list = listRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
+    messagesRef.current = messages;
   }, [messages]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (list && atBottom) list.scrollTop = list.scrollHeight;
+  }, [messages, atBottom]);
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsed(0);
+      return;
+    }
+    const timer = window.setInterval(
+      () => setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000)),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [busy]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (pickerOpen) {
+        setPickerOpen(false);
+        return;
+      }
+      if (settingsOpen) {
+        setSettingsOpen(false);
+        return;
+      }
+      if (busy) abortRef.current?.abort();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, pickerOpen, settingsOpen, busy]);
 
   useEffect(() => {
     return () => {
@@ -164,15 +213,18 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     };
   }, []);
 
-  const executeTurn = async (
+  const sendPrompt = async (
     text: string,
     history: StoredChatMessage[],
     retry = false,
   ) => {
     const controller = new AbortController();
     abortRef.current = controller;
+    startedAtRef.current = Date.now();
+    setElapsed(0);
     setBusy(true);
     setError(null);
+    let failed = false;
     try {
       const result = await runAiTurn({
         doc,
@@ -185,6 +237,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         signal: controller.signal,
         retry,
         onChange: (next) => {
+          messagesRef.current = next;
           setMessages(next);
           // Persisting every token would stringify the whole history ~12x a
           // second; save four times a second and once more at the end.
@@ -196,13 +249,21 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         },
       });
       saveChat(projectId, result);
+      messagesRef.current = result;
       setMessages(result);
     } catch (err) {
+      failed = true;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setUsage(loadUsage(projectId));
       setBusy(false);
+      const next = queuedRef.current;
+      if (next && !controller.signal.aborted && !failed) {
+        queuedRef.current = null;
+        setQueued(null);
+        void sendPrompt(next, messagesRef.current);
+      }
     }
   };
 
@@ -210,13 +271,28 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     const text = prompt.trim();
     if (!canSend(prompt, busy, modelResolved)) return;
     setPrompt('');
-    void executeTurn(text, messages);
+    setHistoryIndex(null);
+    void sendPrompt(text, messagesRef.current);
+  };
+
+  const queuePrompt = () => {
+    const text = prompt.trim();
+    if (!text) return;
+    queuedRef.current = text;
+    setQueued(text);
+    setPrompt('');
+    setHistoryIndex(null);
+  };
+
+  const cancelQueued = () => {
+    queuedRef.current = null;
+    setQueued(null);
   };
 
   const handleRetry = (message: StoredChatMessage) => {
     if (busy) return;
-    const history = messages.filter((entry) => entry.id !== message.id);
-    void executeTurn('', history, true);
+    const history = messagesRef.current.filter((entry) => entry.id !== message.id);
+    void sendPrompt('', history, true);
   };
 
   const copyMessage = (message: StoredChatMessage) => {
@@ -469,7 +545,17 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         </div>
       ) : (
         <>
-          <div className="collab-ai-body collab-ai-messages" ref={listRef}>
+          <div
+            className="collab-ai-body collab-ai-messages"
+            ref={listRef}
+            onScroll={() => {
+              const list = listRef.current;
+              if (!list) return;
+              setAtBottom(
+                list.scrollHeight - list.scrollTop - list.clientHeight < 40,
+              );
+            }}
+          >
             {!modelResolved && (
               <p className="collab-ai-warn">
                 The saved model is no longer available for this provider.
@@ -479,10 +565,28 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
               </p>
             )}
             {messages.length === 0 && (
-              <p className="collab-ai-hint">
-                Ask about the code or the circuit, or ask it to build something. Only you
-                see this conversation.
-              </p>
+              <>
+                <p className="collab-ai-hint">
+                  Ask about the code or the circuit, or ask it to build something. Only you
+                  see this conversation.
+                </p>
+                <div className="collab-ai-starters">
+                  {[
+                    'Blink an LED',
+                    'Read a button',
+                    'Build a traffic light',
+                    'Explain this circuit',
+                  ].map((starter) => (
+                    <button
+                      type="button"
+                      key={starter}
+                      onClick={() => setPrompt(starter)}
+                    >
+                      {starter}
+                    </button>
+                  ))}
+                </div>
+              </>
             )}
             {messages.map((message) => (
               <div
@@ -546,9 +650,41 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
                 This model may not support tools; pick a tool-capable model.
               </p>
             )}
+            {!atBottom && (
+              <button
+                type="button"
+                className="collab-ai-jump"
+                onClick={() => {
+                  const list = listRef.current;
+                  if (list) list.scrollTop = list.scrollHeight;
+                  setAtBottom(true);
+                }}
+              >
+                Jump to latest
+              </button>
+            )}
           </div>
 
           <div className="collab-ai-composer">
+            {queued && (
+              <div className="collab-ai-queued">
+                <span>Queued: {queued}</span>
+                <button type="button" onClick={cancelQueued}>
+                  Cancel
+                </button>
+              </div>
+            )}
+            {busy && (
+              <div className="collab-ai-working">
+                <span>Working… {elapsed}s</span>
+                {currentStep && (
+                  <span className="collab-ai-working-step">{currentStep}</span>
+                )}
+                <button type="button" onClick={handleStop}>
+                  Esc to stop
+                </button>
+              </div>
+            )}
             <div className="collab-ai-usage-row">
               <TokenCounter
                 record={usage}
@@ -563,11 +699,40 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
             </div>
             <textarea
               value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
+              onChange={(event) => {
+                setPrompt(event.target.value);
+                setHistoryIndex(null);
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
-                  void handleSend();
+                  if (busy) queuePrompt();
+                  else handleSend();
+                  return;
+                }
+                if (
+                  event.key === 'ArrowUp' &&
+                  (prompt === '' || historyIndex !== null)
+                ) {
+                  event.preventDefault();
+                  const next = recallPrompt(
+                    userPrompts(messages),
+                    historyIndex,
+                    'up',
+                  );
+                  setHistoryIndex(next.index);
+                  setPrompt(next.text);
+                  return;
+                }
+                if (event.key === 'ArrowDown' && historyIndex !== null) {
+                  event.preventDefault();
+                  const next = recallPrompt(
+                    userPrompts(messages),
+                    historyIndex,
+                    'down',
+                  );
+                  setHistoryIndex(next.index);
+                  setPrompt(next.text);
                 }
               }}
               placeholder={busy ? 'The AI is answering…' : 'Ask about the project…'}
