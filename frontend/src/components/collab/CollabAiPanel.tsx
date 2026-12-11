@@ -159,6 +159,20 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     setError(null);
   };
 
+  const handleTidy = async () => {
+    if (busy) return;
+    try {
+      const { executeTool } = await import('../../ai/tools');
+      const result = await executeTool('tidy_circuit', '{}', {
+        doc,
+        groupId: activeGroupId(),
+      });
+      if (!result.ok) setError(result.error);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const openSettings = () => {
     setDraft(provider);
     setSettingsOpen(true);
@@ -205,6 +219,9 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
           <span className="collab-ai-model">{modelLabel(status, provider)}</span>
         </div>
         <div className="collab-ai-header-actions">
+          <button type="button" onClick={() => void handleTidy()} disabled={busy} title="Tidy circuit">
+            Tidy
+          </button>
           <button type="button" onClick={handleNewChat} disabled={busy} title="New chat">
             New
           </button>

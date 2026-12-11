@@ -23,10 +23,21 @@ const state = {
   recordRemoveComponent: vi.fn(),
   updateComponent: vi.fn(),
   removeWire: vi.fn(),
+  pushCommand: vi.fn(),
+  recalculateAllWirePositions: vi.fn(),
 };
 
 vi.mock('../store/useSimulatorStore', () => ({
-  useSimulatorStore: { getState: () => state },
+  useSimulatorStore: {
+    getState: () => state,
+    setState: (updater: unknown) => {
+      const patch =
+        typeof updater === 'function'
+          ? (updater as (current: typeof state) => Partial<typeof state>)(state)
+          : updater;
+      Object.assign(state, patch);
+    },
+  },
 }));
 
 vi.mock('../utils/pinPositionCalculator', () => ({
@@ -107,6 +118,8 @@ const run = (name: string, args: unknown) =>
 beforeEach(() => {
   state.addBoard.mockClear();
   state.addWire.mockClear();
+  state.pushCommand.mockClear();
+  state.recalculateAllWirePositions.mockClear();
   state.recordAddComponent.mockClear();
   state.recordRemoveComponent.mockClear();
   state.updateComponent.mockClear();
@@ -141,7 +154,12 @@ describe('circuit tools', () => {
     });
     expect(result.ok).toBe(true);
     expect(state.recordAddComponent).toHaveBeenCalledWith(
-      expect.objectContaining({ metadataId: 'led', properties: { color: 'red' } }),
+      expect.objectContaining({
+        metadataId: 'led',
+        properties: { color: 'red' },
+        x: 180,
+        y: 0,
+      }),
     );
   });
 
@@ -151,6 +169,21 @@ describe('circuit tools', () => {
     expect(result.ok).toBe(false);
     expect((result as { error: string }).error).toContain('Stop');
     expect(state.recordAddComponent).not.toHaveBeenCalled();
+  });
+
+  it('tidies every part beside the board and re-routes wires', async () => {
+    state.components = [
+      { id: 'led_1', metadataId: 'led', x: 0, y: 0, properties: {} },
+      { id: 'res_1', metadataId: 'resistor', x: 0, y: 0, properties: {} },
+    ];
+    const result = await run('tidy_circuit', {});
+    expect(result.ok).toBe(true);
+    expect(state.components.every((component) => Number(component.x) > 120)).toBe(true);
+    expect(state.recalculateAllWirePositions).toHaveBeenCalled();
+    expect(state.pushCommand).toHaveBeenCalledWith(
+      expect.objectContaining({ description: 'Tidy circuit' }),
+      { applyNow: false },
+    );
   });
 
   it('adds a real board with add_board', async () => {

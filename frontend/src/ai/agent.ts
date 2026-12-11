@@ -31,10 +31,19 @@ export interface RunTurnOptions {
   onChange: (messages: StoredChatMessage[]) => void;
   stream?: typeof streamCompletion;
   execute?: typeof executeTool;
+  /** Run the tidy pass after a turn that changed the circuit (default true). */
+  autoTidy?: boolean;
 }
 
 const MAX_STEPS = 12;
 const FLUSH_MS = 80;
+const CIRCUIT_MUTATIONS = new Set([
+  'add_board',
+  'add_component',
+  'remove_component',
+  'connect_pins',
+  'remove_wire',
+]);
 
 function newId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
@@ -176,6 +185,29 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
       if (step === MAX_STEPS - 1) {
         assistant.text += '\n\n(Stopped after the maximum number of tool steps.)';
         assistant.status = 'done';
+      }
+    }
+
+    // The canvas owns the final layout: after any circuit change, place every
+    // part in a measured grid and re-route the auto wires. Done locally, so it
+    // costs no extra provider round trip.
+    if (
+      options.autoTidy !== false &&
+      assistant.status === 'done' &&
+      !assistant.tools.some((tool) => tool.name === 'tidy_circuit') &&
+      assistant.tools.some((tool) => CIRCUIT_MUTATIONS.has(tool.name))
+    ) {
+      const tidy = await execute('tidy_circuit', '{}', {
+        doc: options.doc,
+        groupId: options.groupId,
+      });
+      if (tidy.ok) {
+        assistant.tools.push({
+          name: 'tidy_circuit',
+          summary: tidy.summary,
+          ok: true,
+        });
+        flush(true);
       }
     }
   } catch (error) {

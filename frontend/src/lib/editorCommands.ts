@@ -62,6 +62,7 @@ export type EditorCommandId =
   | 'view.toggleExplorer'
   | 'view.toggleConsole'
   | 'view.reset'
+  | 'view.fit'
   | 'view.zoomIn'
   | 'view.zoomOut';
 

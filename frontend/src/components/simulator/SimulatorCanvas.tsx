@@ -2679,6 +2679,62 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
     setPan({ x: 0, y: 0 });
   };
 
+  /** Center and zoom so the whole circuit is visible. If the AI drawer is
+   *  open, fit into the canvas area left of it instead of underneath it. */
+  const handleFitView = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const z = zoomRef.current;
+    const p = panRef.current;
+    const targets: HTMLElement[] = [];
+    boardsRef.current.forEach((board) => {
+      const el = canvas.querySelector<HTMLElement>(`[data-board-id="${board.id}"]`);
+      if (el) targets.push(el);
+    });
+    componentsRef.current.forEach((component) => {
+      const el = canvas.querySelector<HTMLElement>(`[data-component-id="${component.id}"]`);
+      if (el) targets.push(el);
+    });
+    if (targets.length === 0) return;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const el of targets) {
+      const target = el.getBoundingClientRect();
+      const x1 = (target.left - rect.left - p.x) / z;
+      const y1 = (target.top - rect.top - p.y) / z;
+      const x2 = (target.right - rect.left - p.x) / z;
+      const y2 = (target.bottom - rect.top - p.y) / z;
+      minX = Math.min(minX, x1);
+      minY = Math.min(minY, y1);
+      maxX = Math.max(maxX, x2);
+      maxY = Math.max(maxY, y2);
+    }
+    if (!Number.isFinite(minX)) return;
+
+    const worldW = Math.max(1, maxX - minX);
+    const worldH = Math.max(1, maxY - minY);
+    const drawer = document.querySelector<HTMLElement>('.collab-ai-drawer');
+    const rightInset = drawer ? drawer.getBoundingClientRect().width : 0;
+    const PADDING = 40;
+    const availW = Math.max(50, rect.width - rightInset - PADDING * 2);
+    const availH = Math.max(50, rect.height - PADDING * 2);
+    const nextZoom = Math.max(0.2, Math.min(availW / worldW, availH / worldH, 1));
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const newPan = {
+      x: (rect.width - rightInset) / 2 - centerX * nextZoom,
+      y: rect.height / 2 - centerY * nextZoom,
+    };
+    zoomRef.current = nextZoom;
+    panRef.current = newPan;
+    setZoom(nextZoom);
+    setPan(newPan);
+  };
+
   // Edit-menu view commands. handleResetView only touches refs/setters, so
   // a one-time registration is safe; zoom goes through the same synthetic
   // wheel call the +/- buttons use, via a latest-ref (handleWheel closes
@@ -2694,6 +2750,7 @@ export const SimulatorCanvas = ({ headerSlot }: SimulatorCanvasProps = {}) => {
   useEffect(() => {
     const offs = [
       registerEditorCommand('view.reset', handleResetView),
+      registerEditorCommand('view.fit', handleFitView),
       registerEditorCommand('view.zoomIn', () => viewCommandsRef.current.zoom(-100)),
       registerEditorCommand('view.zoomOut', () => viewCommandsRef.current.zoom(100)),
     ];

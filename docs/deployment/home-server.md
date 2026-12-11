@@ -129,6 +129,11 @@ project page (`/projects/<id>`); the drawer opens once by itself on first use so
 the setup card is visible. It is not on the standalone editor (`/`), which has
 no shared document for the assistant to edit.
 
+Circuit edits are laid out automatically: each part goes into a measured grid
+beside the board, the auto-created wires are re-routed into parallel runs, and
+the canvas fits the whole circuit into view. The tidy pass moves every part,
+including ones placed by hand; a single undo restores the previous layout.
+
 There are two ways to configure it:
 
 1. **Each person brings their own AI.** Open the drawer, choose "Use my own

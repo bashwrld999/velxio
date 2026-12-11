@@ -8,6 +8,7 @@
  */
 
 import { createComponentFromMetadata } from '../../components/DynamicComponent';
+import { runEditorCommand } from '../../lib/editorCommands';
 import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { compileCode } from '../../services/compilation';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
@@ -32,8 +33,14 @@ import {
   routeAroundObstacles,
 } from '../../utils/wireAutoRoute';
 import { autoWireColor, normalizeWireWaypoints, previewElbow } from '../../utils/wireUtils';
+import { isBreadboard } from '../../utils/breadboardNets';
 import {
-  argNumber,
+  computeTidyLayout,
+  findFreeCell,
+  unionBoxes,
+  type Box,
+} from './layout';
+import {
   argString,
   fail,
   ok,
@@ -108,31 +115,47 @@ function addBoardFromArgs(args: unknown): ToolResult {
     return fail(`Unknown board "${raw}". Supported: ${BOARD_KINDS.join(', ')}.`);
   }
   const spot = nextBoardSpot();
-  const x = argNumber(args, 'x') ?? spot.x;
-  const y = argNumber(args, 'y') ?? spot.y;
-  const id = useSimulatorStore.getState().addBoard(kind, x, y);
+  const id = useSimulatorStore.getState().addBoard(kind, spot.x, spot.y);
   return ok(
     JSON.stringify({ id, board_kind: kind, fqbn: fqbnForLanguage(kind, 'arduino') }),
     `added ${BOARD_KIND_LABELS[kind]} board`,
   );
 }
 
-function nextFreeSpot(): { x: number; y: number } {
-  const state = useSimulatorStore.getState();
-  const boards = state.boards;
-  const anchor = boards.length
-    ? boardBox(boards.find((board) => board.id === state.activeBoardId) ?? boards[0])
-    : { left: 0, top: 0, w: 0, h: 0 };
-  const x = Math.round(anchor.left + anchor.w + 40);
-  let y = Math.round(anchor.top);
-  for (let step = 0; step < 40; step++) {
-    const taken = state.components.some(
-      (component) => Math.abs(component.x - x) < 60 && Math.abs(component.y - y) < 60,
-    );
-    if (!taken) return { x, y };
-    y += 80;
+function measureComponentBox(component: {
+  id: string;
+  x: number;
+  y: number;
+  properties?: Record<string, unknown>;
+}): Box {
+  if (typeof document === 'undefined') {
+    return { left: component.x, top: component.y, w: 80, h: 80 };
   }
-  return { x, y };
+  const element = document.getElementById(component.id);
+  const wrapper =
+    (element?.closest('.dynamic-component-wrapper') as HTMLElement | null) ?? element;
+  const width = wrapper instanceof HTMLElement ? wrapper.offsetWidth : 0;
+  const height = wrapper instanceof HTMLElement ? wrapper.offsetHeight : 0;
+  const rotation = Number(component.properties?.rotation) || 0;
+  const quarterTurn = rotation % 180 !== 0;
+  return {
+    left: component.x,
+    top: component.y,
+    w: (quarterTurn ? height : width) || 80,
+    h: (quarterTurn ? width : height) || 80,
+  };
+}
+
+/** First free cell outside every board and part, sized for the new part. */
+function nextFreeSpot(size = { w: 120, h: 120 }): { x: number; y: number } {
+  const state = useSimulatorStore.getState();
+  const boards = state.boards.map((board) => boardBox(board));
+  const parts = state.components.map((component) => measureComponentBox(component));
+  const area = unionBoxes(boards);
+  const start = area
+    ? { x: Math.round(area.left + area.w + 60), y: Math.round(area.top) }
+    : { x: 40, y: 40 };
+  return findFreeCell([...boards, ...parts], size, start);
 }
 
 function endpointFor(componentId: string, pinName: string): WireEndpoint | null {
@@ -250,8 +273,6 @@ export const circuitTools: AgentTool[] = [
           type: 'string',
           description: `Board kind, e.g. arduino-uno. Supported: ${BOARD_KINDS.join(', ')}`,
         },
-        x: { type: 'number' },
-        y: { type: 'number' },
       },
       required: ['board_kind'],
       additionalProperties: false,
@@ -263,13 +284,11 @@ export const circuitTools: AgentTool[] = [
   {
     name: 'add_component',
     description:
-      'Add a part (LED, resistor, sensor, display) by metadata id. Boards are added with add_board; a board metadata id here is delegated to add_board.',
+      'Add a part (LED, resistor, sensor, display) by metadata id. The canvas places it in a free spot beside the board. Boards are added with add_board.',
     parameters: {
       type: 'object',
       properties: {
         metadata_id: { type: 'string', description: 'Component metadata id, e.g. led' },
-        x: { type: 'number' },
-        y: { type: 'number' },
         properties: { type: 'object', description: 'Authored properties, e.g. {"color":"red"}' },
       },
       required: ['metadata_id'],
@@ -300,18 +319,18 @@ export const circuitTools: AgentTool[] = [
           );
         }
         const spot = nextBoardSpot();
-        const x = argNumber(args, 'x') ?? spot.x;
-        const y = argNumber(args, 'y') ?? spot.y;
-        const id = useSimulatorStore.getState().addBoard(kind, x, y);
+        const id = useSimulatorStore.getState().addBoard(kind, spot.x, spot.y);
         return ok(
           JSON.stringify({ id, board_kind: kind, added_as: 'board' }),
           `added ${metadata.name} board`,
         );
       }
-      const spot = nextFreeSpot();
-      const x = argNumber(args, 'x') ?? spot.x;
-      const y = argNumber(args, 'y') ?? spot.y;
-      const created = createComponentFromMetadata(metadata, x, y);
+      // Displays are wider than small parts; leave room for them. The tidy
+      // pass re-measures everything at the end of the turn anyway.
+      const size =
+        metadata.category === 'displays' ? { w: 220, h: 140 } : { w: 120, h: 120 };
+      const spot = nextFreeSpot(size);
+      const created = createComponentFromMetadata(metadata, spot.x, spot.y);
       const extra = (args as { properties?: Record<string, unknown> }).properties;
       if (extra && typeof extra === 'object') {
         created.properties = { ...created.properties, ...extra };
@@ -326,6 +345,81 @@ export const circuitTools: AgentTool[] = [
         }),
         `added ${metadata.name}`,
       );
+    },
+  },
+  {
+    name: 'tidy_circuit',
+    description:
+      'Arrange every part in a neat grid beside the board and re-route all auto-created wires. Moves all parts, including manually placed ones. Use when the user asks to tidy or arrange the circuit.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    async run(_args, _ctx) {
+      const stopped = stoppedOrError();
+      if (stopped) return stopped;
+      const state = useSimulatorStore.getState();
+      const seated = new Set<string>();
+      for (const wire of state.wires) {
+        if (!wire.bb) continue;
+        seated.add(wire.start.componentId);
+        seated.add(wire.end.componentId);
+      }
+      const movable = state.components.filter(
+        (component) => !isBreadboard(component.metadataId) && !seated.has(component.id),
+      );
+      if (movable.length === 0) {
+        return ok(JSON.stringify({ moved: 0 }), 'nothing to tidy');
+      }
+      const area = unionBoxes(state.boards.map((board) => boardBox(board)));
+      const positions = computeTidyLayout(
+        movable.map((component) => {
+          const box = measureComponentBox(component);
+          return { id: component.id, w: box.w, h: box.h };
+        }),
+        area,
+      );
+      const before = state.components.map((component) => ({
+        id: component.id,
+        x: component.x,
+        y: component.y,
+      }));
+      const apply = (layout: Array<{ id: string; x: number; y: number }>) => {
+        const byId = new Map(layout.map((position) => [position.id, position]));
+        useSimulatorStore.setState((current) => ({
+          components: current.components.map((component) => {
+            const position = byId.get(component.id);
+            return position
+              ? { ...component, x: position.x, y: position.y }
+              : component;
+          }),
+        }));
+        useSimulatorStore.getState().recalculateAllWirePositions();
+      };
+      const after = [...positions.entries()].map(([id, position]) => ({
+        id,
+        x: position.x,
+        y: position.y,
+      }));
+      const changed = after.some((position) => {
+        const current = state.components.find((component) => component.id === position.id);
+        return current ? current.x !== position.x || current.y !== position.y : false;
+      });
+      if (!changed) return ok(JSON.stringify({ moved: 0 }), 'already tidy');
+      apply(after);
+      useSimulatorStore.getState().pushCommand(
+        {
+          description: 'Tidy circuit',
+          execute: () => apply(after),
+          undo: () => apply(before),
+        },
+        { applyNow: false },
+      );
+      if (typeof requestAnimationFrame === 'function') {
+        // Two frames: one for the positions to render, one for the canvas to
+        // measure them before fitting the view around the whole circuit.
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => runEditorCommand('view.fit'));
+        });
+      }
+      return ok(JSON.stringify({ moved: movable.length }), `tidied ${movable.length} parts`);
     },
   },
   {
@@ -382,6 +476,7 @@ export const circuitTools: AgentTool[] = [
         return fail(`No component "${id}". Known ids: ${knownIds()}.`);
       }
       state.recordRemoveComponent(id);
+      state.recalculateAllWirePositions();
       return ok(JSON.stringify({ removed: id }), `removed ${id}`);
     },
   },
@@ -447,6 +542,7 @@ export const circuitTools: AgentTool[] = [
         autoRouted: true,
       };
       state.addWire(wire);
+      state.recalculateAllWirePositions();
       return ok(
         JSON.stringify({ wire_id: wire.id, from: `${fromComponent}:${fromPin}`, to: `${toComponent}:${toPin}` }),
         `connected ${fromPin} → ${toPin}`,
@@ -472,6 +568,7 @@ export const circuitTools: AgentTool[] = [
         return fail(`No wire "${id}".`);
       }
       state.removeWire(id);
+      state.recalculateAllWirePositions();
       return ok(JSON.stringify({ removed: id }), `removed wire ${id}`);
     },
   },

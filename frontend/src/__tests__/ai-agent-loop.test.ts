@@ -69,6 +69,54 @@ describe('runAiTurn', () => {
     expect(changes.length).toBeGreaterThan(1);
   });
 
+  it('tidies the circuit after a turn that changed it', async () => {
+    const doc = new Y.Doc();
+    let request = 0;
+    const stream = async function* () {
+      request++;
+      if (request === 1) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'add_component',
+              arguments: '{"metadata_id":"led"}',
+            },
+          ],
+        };
+      } else {
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async (name: string) => ({
+      ok: true as const,
+      content: '{}',
+      summary: name === 'tidy_circuit' ? 'tidied 1 parts' : 'added LED',
+    }));
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'add a led',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    expect(execute).toHaveBeenCalledWith('add_component', expect.any(String), expect.anything());
+    expect(execute).toHaveBeenCalledWith('tidy_circuit', '{}', expect.anything());
+    expect(messages[1].tools.map((tool) => tool.name)).toEqual([
+      'add_component',
+      'tidy_circuit',
+    ]);
+  });
+
   it('keeps partial text and marks the turn stopped on abort', async () => {
     const doc = new Y.Doc();
     const controller = new AbortController();

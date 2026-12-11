@@ -33,6 +33,7 @@ export function buildSystemPrompt(): string {
     `Parts: ${parts || '(none)'}. Wires: ${wires || '(none)'}.`,
     `Open file: ${openFile?.name ?? '(none)'}. Project files: ${fileNames}.`,
     'Common part ids: led, resistor, pushbutton, buzzer, servo, lcd1602, neopixel, potentiometer, dht22, oled-ssd1306. Use search_components only for something else.',
+    'The canvas places parts automatically and tidies the circuit after edits; do not pass coordinates. Call tidy_circuit only when the user explicitly asks to rearrange.',
     'add_board and add_component return the new id; use those ids in connect_pins without re-reading the circuit.',
     'Do not call list_files or read_circuit just to start; the state above is current. Read only when you need exact pin names or file contents.',
     'Batch independent tool calls in one response and do not repeat a search you already ran.',
