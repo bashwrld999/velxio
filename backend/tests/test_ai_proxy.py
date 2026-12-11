@@ -96,6 +96,16 @@ def test_server_default_forces_model_and_key(monkeypatch):
     assert seen["body"]["max_tokens"] == 2048
 
 
+def test_server_default_http_requires_flag(monkeypatch):
+    monkeypatch.setenv("VELXIO_AI_BASE_URL", "http://host.docker.internal:11434/v1")
+    monkeypatch.setenv("VELXIO_AI_MODEL", "qwen")
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/chat", json={"messages": [{"role": "user", "content": "hi"}]}
+    )
+    assert response.status_code == 422
+
+
 def test_custom_provider_forwards_its_own_values(monkeypatch):
     seen = {}
 

@@ -19,6 +19,7 @@ export function buildSystemPrompt(): string {
     'One or two people may be editing this project at the same time. Keep edits small and targeted, and prefer edit_file over rewriting a whole file.',
     `Boards on the canvas: ${boards}.`,
     `Open file: ${openFile?.name ?? '(none)'}. Project files: ${fileNames}.`,
+    'read_file prefixes each line with "N: " for reference; never include that prefix in old_text.',
     'Read a file before editing it. Use read_circuit to learn component ids and pin names; use search_components before add_component.',
     'After changing code, call compile and fix what the toolchain reports.',
     'Do not invent file names, component ids, or pin names. The tools return the current ones.',

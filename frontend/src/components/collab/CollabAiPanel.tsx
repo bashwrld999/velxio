@@ -62,6 +62,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const lastSaveRef = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -97,7 +98,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     setPrompt('');
     setError(null);
     try {
-      await runAiTurn({
+      const result = await runAiTurn({
         doc,
         projectId,
         groupId: activeGroupId(),
@@ -108,9 +109,17 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         signal: controller.signal,
         onChange: (next) => {
           setMessages(next);
-          saveChat(projectId, next);
+          // Persisting every token would stringify the whole history ~12x a
+          // second; save four times a second and once more at the end.
+          const now = Date.now();
+          if (now - lastSaveRef.current > 250) {
+            lastSaveRef.current = now;
+            saveChat(projectId, next);
+          }
         },
       });
+      saveChat(projectId, result);
+      setMessages(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

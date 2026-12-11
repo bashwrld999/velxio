@@ -128,7 +128,7 @@ def _resolve(
             detail="No AI provider is configured. Set one in the AI panel or on the server.",
         )
     return (
-        cfg.base_url,
+        _check_url(cfg.base_url, cfg.allow_http),
         cfg.api_key,
         cfg.model,
         cfg.max_output_tokens,
