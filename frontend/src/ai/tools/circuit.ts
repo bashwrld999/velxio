@@ -12,8 +12,12 @@ import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { compileCode } from '../../services/compilation';
 import { useSimulatorStore } from '../../store/useSimulatorStore';
 import type { ComponentMetadata } from '../../types/component-metadata';
-import type { BoardInstance } from '../../types/board';
-import { fqbnForLanguage } from '../../types/board';
+import {
+  BOARD_KIND_LABELS,
+  fqbnForLanguage,
+  type BoardInstance,
+  type BoardKind,
+} from '../../types/board';
 import type { Wire, WireEndpoint } from '../../types/wire';
 import {
   collectSketchFilesForBoard,
@@ -49,6 +53,68 @@ function truncate(value: string, limit: number): string {
 
 function componentLabel(component: { metadataId: string }): string {
   return ComponentRegistry.getInstance().getById(component.metadataId)?.name ?? component.metadataId;
+}
+
+/** Board metadata ids in components-metadata.json mapped to real board kinds. */
+const BOARD_METADATA_TO_KIND: Record<string, BoardKind> = {
+  'arduino-uno': 'arduino-uno',
+  'arduino-nano': 'arduino-nano',
+  'arduino-mega': 'arduino-mega',
+  'esp32-devkit-v1': 'esp32',
+};
+
+const BOARD_KINDS = Object.keys(BOARD_KIND_LABELS) as BoardKind[];
+
+function resolveBoardKind(raw: string): BoardKind | null {
+  const value = raw.trim();
+  if (!value) return null;
+  if ((BOARD_KIND_LABELS as Record<string, string>)[value]) return value as BoardKind;
+  const aliases: Record<string, BoardKind> = {
+    'esp32-devkit': 'esp32',
+    'esp32-devkit-v1': 'esp32',
+    'wokwi-esp32-devkit-v1': 'esp32',
+    esp32devkit: 'esp32',
+    uno: 'arduino-uno',
+    nano: 'arduino-nano',
+    mega: 'arduino-mega',
+    pico: 'raspberry-pi-pico',
+    'raspberry-pi-pico-w': 'pi-pico-w',
+  };
+  const alias = aliases[value.toLowerCase()];
+  if (alias) return alias;
+  return (
+    BOARD_KINDS.find(
+      (kind) => BOARD_KIND_LABELS[kind].toLowerCase() === value.toLowerCase(),
+    ) ?? null
+  );
+}
+
+function nextBoardSpot(): { x: number; y: number } {
+  const state = useSimulatorStore.getState();
+  if (state.boards.length === 0) return { x: 40, y: 40 };
+  const boxes = state.boards.map((board) => boardBox(board));
+  const right = Math.max(...boxes.map((box) => box.left + box.w));
+  const top = Math.min(...boxes.map((box) => box.top));
+  return { x: Math.round(right + 60), y: Math.round(top) };
+}
+
+function addBoardFromArgs(args: unknown): ToolResult {
+  const stopped = stoppedOrError();
+  if (stopped) return stopped;
+  const raw = argString(args, 'board_kind');
+  if (!raw) return fail('board_kind is required.');
+  const kind = resolveBoardKind(raw);
+  if (!kind) {
+    return fail(`Unknown board "${raw}". Supported: ${BOARD_KINDS.join(', ')}.`);
+  }
+  const spot = nextBoardSpot();
+  const x = argNumber(args, 'x') ?? spot.x;
+  const y = argNumber(args, 'y') ?? spot.y;
+  const id = useSimulatorStore.getState().addBoard(kind, x, y);
+  return ok(
+    JSON.stringify({ id, board_kind: kind, fqbn: fqbnForLanguage(kind, 'arduino') }),
+    `added ${BOARD_KIND_LABELS[kind]} board`,
+  );
 }
 
 function nextFreeSpot(): { x: number; y: number } {
@@ -141,7 +207,7 @@ export const circuitTools: AgentTool[] = [
   {
     name: 'search_components',
     description:
-      'Find component types by name, tag, or description. Returns metadata ids usable with add_component.',
+      'Find parts and boards by name, tag, or description. `kind` says whether the result goes to add_component or add_board.',
     parameters: {
       type: 'object',
       properties: { query: { type: 'string' } },
@@ -154,12 +220,19 @@ export const circuitTools: AgentTool[] = [
       const results = ComponentRegistry.getInstance()
         .search(query)
         .slice(0, 8)
-        .map((component) => ({
-          id: component.id,
-          name: component.name,
-          category: component.category,
-          pinCount: component.pinCount,
-        }));
+        .map((component) => {
+          const isBoard = component.category === 'boards';
+          return {
+            id: component.id,
+            name: component.name,
+            category: component.category,
+            pinCount: component.pinCount,
+            kind: isBoard ? 'board' : 'component',
+            ...(isBoard
+              ? { board_kind: BOARD_METADATA_TO_KIND[component.id] ?? component.id }
+              : {}),
+          };
+        });
       return ok(
         JSON.stringify({ components: results }),
         `found ${results.length} components`,
@@ -167,9 +240,30 @@ export const circuitTools: AgentTool[] = [
     },
   },
   {
+    name: 'add_board',
+    description:
+      'Add a microcontroller board (Arduino, ESP32, Pico, Raspberry Pi, STM32) to the canvas. Use this instead of add_component for the board itself.',
+    parameters: {
+      type: 'object',
+      properties: {
+        board_kind: {
+          type: 'string',
+          description: `Board kind, e.g. arduino-uno. Supported: ${BOARD_KINDS.join(', ')}`,
+        },
+        x: { type: 'number' },
+        y: { type: 'number' },
+      },
+      required: ['board_kind'],
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      return addBoardFromArgs(args);
+    },
+  },
+  {
     name: 'add_component',
     description:
-      'Add a component to the canvas by metadata id (use search_components first). Optional x/y and properties.',
+      'Add a part (LED, resistor, sensor, display) by metadata id. Boards are added with add_board; a board metadata id here is delegated to add_board.',
     parameters: {
       type: 'object',
       properties: {
@@ -195,6 +289,23 @@ export const circuitTools: AgentTool[] = [
           .map((component) => `${component.id} (${component.name})`);
         return fail(
           `Unknown component "${metadataId}". Similar: ${similar.join(', ') || 'none'}.`,
+        );
+      }
+      if (metadata.category === 'boards') {
+        const kind =
+          BOARD_METADATA_TO_KIND[metadata.id] ?? resolveBoardKind(metadata.id);
+        if (!kind) {
+          return fail(
+            `"${metadataId}" is a board. Use add_board with a supported board_kind.`,
+          );
+        }
+        const spot = nextBoardSpot();
+        const x = argNumber(args, 'x') ?? spot.x;
+        const y = argNumber(args, 'y') ?? spot.y;
+        const id = useSimulatorStore.getState().addBoard(kind, x, y);
+        return ok(
+          JSON.stringify({ id, board_kind: kind, added_as: 'board' }),
+          `added ${metadata.name} board`,
         );
       }
       const spot = nextFreeSpot();
@@ -381,7 +492,11 @@ export const circuitTools: AgentTool[] = [
       const board: BoardInstance | undefined = requested
         ? state.boards.find((item) => item.id === requested)
         : state.boards.find((item) => item.id === state.activeBoardId) ?? state.boards[0];
-      if (!board) return fail('There is no board on the canvas.');
+      if (!board) {
+        return fail(
+          'There is no board on the canvas. Call add_board first, for example board_kind "arduino-uno".',
+        );
+      }
       const fqbn = fqbnForLanguage(board.boardKind, board.languageMode);
       if (!fqbn) return fail(`No compiler is available for ${board.boardKind}.`);
 

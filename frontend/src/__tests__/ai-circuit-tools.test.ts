@@ -17,6 +17,7 @@ const state = {
   ],
   components: [] as Array<Record<string, unknown>>,
   wires: [] as Array<Record<string, unknown>>,
+  addBoard: vi.fn(() => 'uno2'),
   addWire: vi.fn(),
   recordAddComponent: vi.fn(),
   recordRemoveComponent: vi.fn(),
@@ -53,8 +54,21 @@ vi.mock('../components/DynamicComponent', () => ({
 vi.mock('../services/ComponentRegistry', () => ({
   ComponentRegistry: {
     getInstance: () => ({
-      getById: (id: string) =>
-        id === 'led' ? { id: 'led', name: 'LED', defaultValues: {}, pinCount: 2 } : undefined,
+      getById: (id: string) => {
+        if (id === 'led') {
+          return { id: 'led', name: 'LED', category: 'output', defaultValues: {}, pinCount: 2 };
+        }
+        if (id === 'arduino-uno') {
+          return {
+            id: 'arduino-uno',
+            name: 'Arduino Uno',
+            category: 'boards',
+            defaultValues: {},
+            pinCount: 0,
+          };
+        }
+        return undefined;
+      },
       search: () => [{ id: 'led', name: 'LED' }],
     }),
   },
@@ -91,11 +105,23 @@ const run = (name: string, args: unknown) =>
   });
 
 beforeEach(() => {
+  state.addBoard.mockClear();
   state.addWire.mockClear();
   state.recordAddComponent.mockClear();
   state.recordRemoveComponent.mockClear();
   state.updateComponent.mockClear();
   state.removeWire.mockClear();
+  state.boards = [
+    {
+      id: 'uno',
+      boardKind: 'arduino-uno',
+      x: 0,
+      y: 0,
+      rotation: 0,
+      activeFileGroupId: 'g1',
+      languageMode: 'arduino',
+    },
+  ];
   state.components = [];
   state.wires = [];
   state.running = false;
@@ -125,6 +151,26 @@ describe('circuit tools', () => {
     expect(result.ok).toBe(false);
     expect((result as { error: string }).error).toContain('Stop');
     expect(state.recordAddComponent).not.toHaveBeenCalled();
+  });
+
+  it('adds a real board with add_board', async () => {
+    const result = await run('add_board', { board_kind: 'arduino-uno' });
+    expect(result.ok).toBe(true);
+    expect(state.addBoard).toHaveBeenCalledWith('arduino-uno', expect.any(Number), expect.any(Number));
+  });
+
+  it('delegates a board metadata id from add_component to addBoard', async () => {
+    const result = await run('add_component', { metadata_id: 'arduino-uno' });
+    expect(result.ok).toBe(true);
+    expect(state.addBoard).toHaveBeenCalledWith('arduino-uno', expect.any(Number), expect.any(Number));
+    expect(state.recordAddComponent).not.toHaveBeenCalled();
+  });
+
+  it('tells the model to add a board when compiling without one', async () => {
+    state.boards = [];
+    const result = await run('compile', {});
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toContain('add_board');
   });
 
   it('rejects an unknown component with suggestions', async () => {

@@ -33,7 +33,7 @@ export interface RunTurnOptions {
   execute?: typeof executeTool;
 }
 
-const MAX_STEPS = 8;
+const MAX_STEPS = 12;
 const FLUSH_MS = 80;
 
 function newId(prefix: string): string {
@@ -106,6 +106,9 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
           messages: conversation,
           tools: toolDefinitions(),
           session_id: getSessionId(options.projectId),
+          // Lower temperature keeps tool-call arguments predictable, which
+          // means fewer failed tools and fewer round trips.
+          temperature: 0.2,
           provider: providerOverride,
         },
         options.signal,
