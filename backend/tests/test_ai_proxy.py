@@ -136,6 +136,18 @@ def test_custom_http_provider_blocked_by_default():
     assert response.status_code == 422
 
 
+def test_custom_https_private_ip_blocked():
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/chat",
+        json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "provider": {"base_url": "https://169.254.169.254/v1", "model": "x"},
+        },
+    )
+    assert response.status_code == 422
+
+
 def test_custom_http_provider_allowed_for_local_hosts(monkeypatch):
     monkeypatch.setenv("VELXIO_AI_ALLOW_HTTP", "1")
     seen = {}

@@ -18,6 +18,7 @@ import {
 import { getDisplayName, setDisplayName } from '../collab/identity';
 import { CollabNameModal } from '../components/collab/CollabNameModal';
 import { CollabSyncNotice } from '../components/collab/CollabSyncNotice';
+import { CollabAiPanel } from '../components/collab/CollabAiPanel';
 import { installCollabFileWriter } from '../lib/collabFileWriter';
 import { startFileBridge } from '../collab/fileBridge';
 import { startCircuitBridge } from '../collab/circuitBridge';
@@ -50,6 +51,7 @@ export const CollabProjectPage: React.FC = () => {
   const [namePrompt, setNamePrompt] = useState(() => getDisplayName() === null);
   const projectName = useCollabStore((s) => s.projectName);
   const status = useCollabStore((s) => s.status);
+  const doc = useCollabStore((s) => s.doc);
   const setProject = useCollabStore((s) => s.setProject);
   const setStatus = useCollabStore((s) => s.setStatus);
   const setProjectName = useCollabStore((s) => s.setProjectName);
@@ -311,6 +313,7 @@ export const CollabProjectPage: React.FC = () => {
     <>
       <EditorPage />
       <CollabSyncNotice />
+      {doc && id && <CollabAiPanel doc={doc} projectId={id} />}
     </>
   );
 };

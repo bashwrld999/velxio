@@ -15,6 +15,10 @@ services:
         - qemu_license_key
     container_name: velxio-dev
     restart: unless-stopped
+    # Lets a local provider (Ollama, LM Studio) on the host be reached from
+    # inside the container as http://host.docker.internal:<port>.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Loopback only. For internet access terminate TLS and authenticate in
     # front of it with docker-compose.prod.yml (Caddy), never by publishing
     # this port directly.

@@ -1,0 +1,166 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+
+const state = {
+  activeBoardId: 'uno',
+  boards: [
+    {
+      id: 'uno',
+      boardKind: 'arduino-uno',
+      x: 0,
+      y: 0,
+      rotation: 0,
+      activeFileGroupId: 'g1',
+      languageMode: 'arduino',
+    },
+  ],
+  components: [] as Array<Record<string, unknown>>,
+  wires: [] as Array<Record<string, unknown>>,
+  addWire: vi.fn(),
+  recordAddComponent: vi.fn(),
+  recordRemoveComponent: vi.fn(),
+  updateComponent: vi.fn(),
+  removeWire: vi.fn(),
+};
+
+vi.mock('../store/useSimulatorStore', () => ({
+  useSimulatorStore: { getState: () => state },
+}));
+
+vi.mock('../utils/pinPositionCalculator', () => ({
+  calculatePinPosition: vi.fn(() => ({ x: 10, y: 20 })),
+}));
+
+vi.mock('../utils/boardGeometry', () => ({
+  boardPinPosition: vi.fn(() => ({ x: 5, y: 6 })),
+  boardBox: vi.fn(() => ({ left: 0, top: 0, w: 120, h: 80 })),
+  boardSize: vi.fn(() => ({ w: 120, h: 80 })),
+  normalizeRotation: vi.fn((value: number) => Number(value) || 0),
+  normalizeScale: vi.fn(() => 1),
+}));
+
+vi.mock('../components/DynamicComponent', () => ({
+  createComponentFromMetadata: vi.fn((meta: { id: string }, x: number, y: number) => ({
+    id: 'led_1',
+    metadataId: meta.id,
+    x,
+    y,
+    properties: {},
+  })),
+}));
+
+vi.mock('../services/ComponentRegistry', () => ({
+  ComponentRegistry: {
+    getInstance: () => ({
+      getById: (id: string) =>
+        id === 'led' ? { id: 'led', name: 'LED', defaultValues: {}, pinCount: 2 } : undefined,
+      search: () => [{ id: 'led', name: 'LED' }],
+    }),
+  },
+}));
+
+vi.mock('../services/compilation', () => ({
+  compileCode: vi.fn(async () => ({ success: true, stdout: 'ok', stderr: '' })),
+}));
+
+vi.mock('../utils/boardCompile', () => ({
+  collectSketchFilesForBoard: () => [{ name: 'sketch.ino', content: 'void setup(){}' }],
+  compileOptionsForBoard: () => ({ initiatedBy: 'agent' }),
+}));
+
+vi.mock('../utils/wireAutoRoute', () => ({
+  routeAroundObstacles: vi.fn(() => [{ x: 2, y: 3 }]),
+  collectComponentObstacles: vi.fn(() => []),
+  collectWireSegments: vi.fn(() => []),
+}));
+
+vi.mock('../utils/wireUtils', () => ({
+  autoWireColor: vi.fn(() => '#00ff00'),
+  normalizeWireWaypoints: vi.fn(() => []),
+  previewElbow: vi.fn(() => ({ x: 5, y: 6 })),
+}));
+
+import { boardPinPosition } from '../utils/boardGeometry';
+import { circuitTools } from '../ai/tools/circuit';
+
+const run = (name: string, args: unknown) =>
+  circuitTools.find((tool) => tool.name === name)!.run(args, {
+    doc: new Y.Doc(),
+    groupId: 'g1',
+  });
+
+beforeEach(() => {
+  state.addWire.mockClear();
+  state.recordAddComponent.mockClear();
+  state.recordRemoveComponent.mockClear();
+  state.updateComponent.mockClear();
+  state.removeWire.mockClear();
+  state.components = [];
+  state.wires = [];
+  vi.mocked(boardPinPosition).mockReturnValue({ x: 5, y: 6 });
+});
+
+describe('circuit tools', () => {
+  it('reads the circuit', async () => {
+    const result = await run('read_circuit', {});
+    expect(result.ok && result.content).toContain('uno');
+  });
+
+  it('adds a component from metadata', async () => {
+    const result = await run('add_component', {
+      metadata_id: 'led',
+      properties: { color: 'red' },
+    });
+    expect(result.ok).toBe(true);
+    expect(state.recordAddComponent).toHaveBeenCalledWith(
+      expect.objectContaining({ metadataId: 'led', properties: { color: 'red' } }),
+    );
+  });
+
+  it('rejects an unknown component with suggestions', async () => {
+    const result = await run('add_component', { metadata_id: 'not-a-part' });
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toContain('led');
+  });
+
+  it('connects two pins with an auto-routed wire', async () => {
+    state.components = [
+      { id: 'led_1', metadataId: 'led', x: 30, y: 40, properties: {} },
+    ];
+    const result = await run('connect_pins', {
+      from_component: 'uno',
+      from_pin: '13',
+      to_component: 'led_1',
+      to_pin: 'A',
+    });
+    expect(result.ok).toBe(true);
+    expect(state.addWire).toHaveBeenCalledWith(
+      expect.objectContaining({
+        autoRouted: true,
+        start: expect.objectContaining({ componentId: 'uno', pinName: '13', x: 5, y: 6 }),
+        end: expect.objectContaining({ componentId: 'led_1', pinName: 'A', x: 10, y: 20 }),
+      }),
+    );
+  });
+
+  it('rejects an unknown pin without adding a wire', async () => {
+    state.components = [
+      { id: 'led_1', metadataId: 'led', x: 30, y: 40, properties: {} },
+    ];
+    vi.mocked(boardPinPosition).mockReturnValueOnce(null);
+    const result = await run('connect_pins', {
+      from_component: 'uno',
+      from_pin: 'NOPE',
+      to_component: 'led_1',
+      to_pin: 'A',
+    });
+    expect(result.ok).toBe(false);
+    expect(state.addWire).not.toHaveBeenCalled();
+  });
+
+  it('compiles with the active board language', async () => {
+    const result = await run('compile', {});
+    expect(result.ok).toBe(true);
+    expect(result.ok && result.content).toContain('"success":true');
+  });
+});

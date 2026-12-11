@@ -1,0 +1,385 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type * as Y from 'yjs';
+import {
+  clearChat,
+  clearProviderKey,
+  loadChat,
+  loadProvider,
+  saveChat,
+  saveProvider,
+} from '../../ai/chatStore';
+import { runAiTurn } from '../../ai/agent';
+import { getAiStatus } from '../../ai/provider';
+import type {
+  AiStatus,
+  ProviderSettings,
+  StoredChatMessage,
+} from '../../ai/types';
+import { colorForName, getDisplayName } from '../../collab/identity';
+import { useEditorStore } from '../../store/useEditorStore';
+import './CollabAiPanel.css';
+
+/** True when a saved provider is usable for this panel. */
+export function needsSetup(status: AiStatus, provider: ProviderSettings): boolean {
+  if (provider.mode === 'custom') {
+    return !provider.baseUrl.trim() || !provider.model.trim();
+  }
+  return !status.enabled;
+}
+
+/** True when the composer should accept a send. */
+export function canSend(prompt: string, busy: boolean): boolean {
+  return !busy && prompt.trim().length > 0;
+}
+
+function activeGroupId(): string {
+  const editor = useEditorStore.getState();
+  for (const [groupId, files] of Object.entries(editor.fileGroups)) {
+    if (files.some((file) => file.id === editor.activeFileId)) return groupId;
+  }
+  return Object.keys(editor.fileGroups)[0] ?? '';
+}
+
+function modelLabel(status: AiStatus | null, provider: ProviderSettings): string {
+  if (provider.mode === 'custom') return provider.model || 'my provider';
+  return status?.model ?? 'server AI';
+}
+
+interface CollabAiPanelProps {
+  doc: Y.Doc;
+  projectId: string;
+}
+
+export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) => {
+  const [open, setOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  const [provider, setProvider] = useState<ProviderSettings>(() => loadProvider());
+  const [draft, setDraft] = useState<ProviderSettings>(() => loadProvider());
+  const [messages, setMessages] = useState<StoredChatMessage[]>(() => loadChat(projectId));
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getAiStatus().then((next) => {
+      if (!cancelled) setStatus(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    setMessages(loadChat(projectId));
+  }, [projectId]);
+
+  useEffect(() => {
+    const list = listRef.current;
+    if (list) list.scrollTop = list.scrollHeight;
+  }, [messages]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const handleSend = async () => {
+    const text = prompt.trim();
+    if (!canSend(prompt, busy)) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy(true);
+    setPrompt('');
+    setError(null);
+    try {
+      await runAiTurn({
+        doc,
+        projectId,
+        groupId: activeGroupId(),
+        author: getDisplayName() ?? 'You',
+        prompt: text,
+        messages,
+        provider,
+        signal: controller.signal,
+        onChange: (next) => {
+          setMessages(next);
+          saveChat(projectId, next);
+        },
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      setBusy(false);
+    }
+  };
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+  };
+
+  const handleNewChat = () => {
+    if (busy) return;
+    clearChat(projectId);
+    setMessages([]);
+    setError(null);
+  };
+
+  const openSettings = () => {
+    setDraft(provider);
+    setSettingsOpen(true);
+  };
+
+  const saveSettings = () => {
+    saveProvider(draft);
+    setProvider(draft);
+    setSettingsOpen(false);
+  };
+
+  const forgetKey = () => {
+    clearProviderKey();
+    const next = loadProvider();
+    setProvider(next);
+    setDraft(next);
+  };
+
+  const draftValid =
+    draft.mode === 'custom'
+      ? draft.baseUrl.trim().length > 0 && draft.model.trim().length > 0
+      : Boolean(status?.enabled);
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="collab-ai-tab"
+        onClick={() => setOpen(true)}
+        aria-label="Open your AI assistant"
+      >
+        AI
+      </button>
+    );
+  }
+
+  const showSettings = settingsOpen || (status !== null && needsSetup(status, provider));
+
+  return (
+    <aside className="collab-ai-drawer" aria-label="Your AI assistant">
+      <header className="collab-ai-header">
+        <div className="collab-ai-title">
+          <strong>Your AI</strong>
+          <span className="collab-ai-model">{modelLabel(status, provider)}</span>
+        </div>
+        <div className="collab-ai-header-actions">
+          <button type="button" onClick={handleNewChat} disabled={busy} title="New chat">
+            New
+          </button>
+          <button type="button" onClick={openSettings} disabled={busy} title="AI settings">
+            ⚙
+          </button>
+          <button type="button" onClick={() => setOpen(false)} aria-label="Close AI panel">
+            ✕
+          </button>
+        </div>
+      </header>
+
+      {status === null ? (
+        <div className="collab-ai-body">
+          <p className="collab-ai-hint">Checking AI configuration…</p>
+        </div>
+      ) : showSettings ? (
+        <div className="collab-ai-body">
+          <p className="collab-ai-hint">
+            Choose which AI answers you. This conversation is private to this browser;
+            the project edits are shared with the other person.
+          </p>
+
+          <label className="collab-ai-radio">
+            <input
+              type="radio"
+              name="ai-mode"
+              checked={draft.mode === 'server'}
+              disabled={!status.enabled}
+              onChange={() => setDraft({ ...draft, mode: 'server' })}
+            />
+            <span>
+              Use this server&apos;s AI
+              {status.enabled ? ` (${status.model})` : ' (not configured)'}
+            </span>
+          </label>
+
+          <label className="collab-ai-radio">
+            <input
+              type="radio"
+              name="ai-mode"
+              checked={draft.mode === 'custom'}
+              onChange={() => setDraft({ ...draft, mode: 'custom' })}
+            />
+            <span>Use my own AI</span>
+          </label>
+
+          {draft.mode === 'custom' && (
+            <div className="collab-ai-fields">
+              <label>
+                Base URL
+                <input
+                  type="url"
+                  value={draft.baseUrl}
+                  onChange={(event) => setDraft({ ...draft, baseUrl: event.target.value })}
+                  placeholder="https://openrouter.ai/api/v1"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <label>
+                Model
+                <input
+                  type="text"
+                  value={draft.model}
+                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+                  placeholder="anthropic/claude-sonnet-4"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <label>
+                API key
+                <input
+                  type="password"
+                  value={draft.apiKey}
+                  onChange={(event) => setDraft({ ...draft, apiKey: event.target.value })}
+                  placeholder="sk-… (leave empty for local Ollama)"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </label>
+              <p className="collab-ai-hint">
+                The key is stored in this browser only and sent over HTTPS to this
+                server, which forwards it once and does not store it.
+              </p>
+            </div>
+          )}
+
+          {!status.enabled && draft.mode === 'server' && (
+            <p className="collab-ai-hint">
+              No server provider is configured. Set VELXIO_AI_BASE_URL, VELXIO_AI_MODEL
+              and (optionally) VELXIO_AI_API_KEY, or use your own AI above.
+            </p>
+          )}
+
+          <div className="collab-ai-actions">
+            <button type="button" className="is-primary" onClick={saveSettings} disabled={!draftValid}>
+              Save
+            </button>
+            {draft.mode === 'custom' && draft.apiKey && (
+              <button type="button" onClick={forgetKey}>
+                Forget key
+              </button>
+            )}
+            {settingsOpen && (
+              <button type="button" onClick={() => setSettingsOpen(false)}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="collab-ai-body collab-ai-messages" ref={listRef}>
+            {messages.length === 0 && (
+              <p className="collab-ai-hint">
+                Ask about the code or the circuit, or ask it to build something. Only you
+                see this conversation.
+              </p>
+            )}
+            {messages.map((message) => (
+              <div
+                key={message.id}
+                className={`collab-ai-msg collab-ai-msg--${message.role}`}
+              >
+                <div className="collab-ai-msg-head">
+                  <span
+                    className="collab-ai-dot"
+                    style={{
+                      background:
+                        message.role === 'assistant'
+                          ? 'var(--color-action-primary)'
+                          : colorForName(message.author || 'You'),
+                    }}
+                  />
+                  <span>{message.role === 'assistant' ? 'Velxio AI' : message.author || 'You'}</span>
+                  {message.status === 'error' && (
+                    <span className="collab-ai-status is-error">error</span>
+                  )}
+                  {message.status === 'stopped' && (
+                    <span className="collab-ai-status">stopped</span>
+                  )}
+                </div>
+                {message.text && (
+                  <div
+                    className={`collab-ai-text${
+                      message.status === 'streaming' ? ' is-streaming' : ''
+                    }`}
+                  >
+                    {message.text}
+                  </div>
+                )}
+                {message.tools.length > 0 && (
+                  <div className="collab-ai-tools">
+                    {message.tools.map((tool, index) => (
+                      <span
+                        key={`${tool.name}-${index}`}
+                        className={`collab-ai-chip${tool.ok ? '' : ' is-error'}`}
+                        title={tool.summary}
+                      >
+                        {tool.summary}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            {error && <p className="collab-ai-error">{error}</p>}
+          </div>
+
+          <div className="collab-ai-composer">
+            <textarea
+              value={prompt}
+              onChange={(event) => setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={busy ? 'The AI is answering…' : 'Ask about the project…'}
+              rows={2}
+            />
+            <div className="collab-ai-composer-actions">
+              <span className="collab-ai-hint">Enter to send · Shift+Enter for a new line</span>
+              {busy ? (
+                <button type="button" onClick={handleStop}>
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="is-primary"
+                  onClick={() => void handleSend()}
+                  disabled={!canSend(prompt, busy)}
+                >
+                  Send
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </aside>
+  );
+};

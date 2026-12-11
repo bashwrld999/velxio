@@ -1,0 +1,121 @@
+import { describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+
+vi.mock('../ai/prompt', () => ({
+  buildSystemPrompt: () => 'system',
+  buildProviderMessages: (messages: Array<{ role: string; text: string }>) =>
+    messages.map((message) => ({ role: message.role, content: message.text })),
+}));
+
+vi.mock('../ai/tools', () => ({
+  toolDefinitions: () => [],
+  executeTool: vi.fn(),
+}));
+
+import { runAiTurn } from '../ai/agent';
+
+const provider = { mode: 'server' as const, baseUrl: '', model: '', apiKey: '' };
+
+describe('runAiTurn', () => {
+  it('runs a tool and records the trace on the private message', async () => {
+    const doc = new Y.Doc();
+    const changes: unknown[] = [];
+    let request = 0;
+    const stream = async function* () {
+      request++;
+      if (request === 1) {
+        yield { content: 'Reading… ' };
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'read_file',
+              arguments: '{"path":"sketch.ino"}',
+            },
+          ],
+        };
+      } else {
+        yield { content: 'Done.' };
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async () => ({
+      ok: true as const,
+      content: 'void setup(){}',
+      summary: 'read sketch.ino',
+    }));
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'Alice',
+      prompt: 'read it',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: (next) => changes.push(next),
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(messages[1].text).toContain('Done.');
+    expect(messages[1].tools).toEqual([
+      { name: 'read_file', summary: 'read sketch.ino', ok: true },
+    ]);
+    expect(messages[1].status).toBe('done');
+    expect(changes.length).toBeGreaterThan(1);
+  });
+
+  it('keeps partial text and marks the turn stopped on abort', async () => {
+    const doc = new Y.Doc();
+    const controller = new AbortController();
+    const stream = async function* () {
+      yield { content: 'partial' };
+      controller.abort();
+      yield { content: ' ignored' };
+    };
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'go',
+      messages: [],
+      provider,
+      signal: controller.signal,
+      onChange: () => {},
+      stream: stream as never,
+    });
+
+    expect(messages[1].status).toBe('stopped');
+    expect(messages[1].text).toBe('partial');
+  });
+
+  it('turns a provider error into an error bubble', async () => {
+    const doc = new Y.Doc();
+    const stream = async function* () {
+      yield { content: '' };
+      throw new Error('401 bad key');
+    };
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'go',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+    });
+
+    expect(messages[1].status).toBe('error');
+    expect(messages[1].text).toContain('401 bad key');
+  });
+});

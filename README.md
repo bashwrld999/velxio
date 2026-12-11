@@ -423,6 +423,9 @@ Operational notes:
   [docs/deployment/home-server.md](docs/deployment/home-server.md). It adds
   automatic HTTPS for a DDNS hostname and one login per person, and keeps the
   app bound to loopback. Never publish port 8001 or `3080` directly.
+- **Per-person AI:** each collaborator can open the AI drawer and bring their
+  own OpenAI-compatible provider, model, and key; the chat is private and the
+  edits are shared. A server default is optional — see the same guide.
 
 ## Documentation
 

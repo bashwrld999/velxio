@@ -14,6 +14,7 @@ duration of one forwarded request.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import time
 from typing import Any
@@ -59,6 +60,21 @@ class ChatRequest(BaseModel):
     provider: CustomProvider | None = None
 
 
+def _is_blocked_ip(host: str) -> bool:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
+    )
+
+
 def _check_url(base_url: str, allow_http: bool) -> str:
     base = base_url.strip().rstrip("/")
     if not base or len(base) > 500:
@@ -67,6 +83,13 @@ def _check_url(base_url: str, allow_http: bool) -> str:
     if not parsed.netloc or not parsed.hostname:
         raise HTTPException(status_code=422, detail="Provider base URL is not a valid URL.")
     if parsed.scheme == "https":
+        # Literal private/link-local addresses would turn this into an SSRF
+        # gadget (cloud metadata, LAN services). DNS names are not resolved.
+        if _is_blocked_ip(parsed.hostname):
+            raise HTTPException(
+                status_code=422,
+                detail="Provider base URL must not point at a private or link-local address.",
+            )
         return base
     if (
         parsed.scheme == "http"
@@ -117,9 +140,11 @@ def _resolve(
 
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for", "")
-    first = forwarded.split(",", 1)[0].strip()
-    if first:
-        return first
+    # Caddy and nginx append the real peer, so the last entry is the one the
+    # nearest proxy saw. Earlier entries can be client-supplied.
+    entries = [entry.strip() for entry in forwarded.split(",") if entry.strip()]
+    if entries:
+        return entries[-1]
     return request.client.host if request.client else "unknown"
 
 

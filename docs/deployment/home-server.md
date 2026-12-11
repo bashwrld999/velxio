@@ -117,6 +117,52 @@ the display name inside Velxio is not verified against it.
 - **Firewall:** expose only 80/443; keep SSH on the LAN or VPN.
 - **Do not enable the pro overlay** or publish port 8001.
 
+## Per-person AI panels
+
+Each person can open an **AI** drawer inside a collaborative project and use
+their own provider, model, and API key. The conversation is private to that
+browser; the code and circuit edits are shared, so you both see the assistant's
+changes live. Nothing is stored on the server except the forwarded request.
+
+There are two ways to configure it:
+
+1. **Each person brings their own AI.** Open the drawer, choose "Use my own
+   AI", and enter a base URL, model, and key. Any OpenAI-compatible endpoint
+   works. The values live in that browser's `localStorage`; the key is sent
+   only to this server over HTTPS and is forwarded once, not stored. "Forget
+   key" clears it.
+2. **The server offers a default.** Set these in `.env` and recreate the
+   container, and anyone can choose "Use this server's AI" without entering a
+   key:
+
+   ```dotenv
+   VELXIO_AI_BASE_URL=https://openrouter.ai/api/v1
+   VELXIO_AI_API_KEY=sk-or-...
+   VELXIO_AI_MODEL=anthropic/claude-sonnet-4
+   ```
+
+   With this setting, every person who passes the Caddy gate spends the host's
+   provider budget. The proxy caps output tokens, concurrent streams, and
+   requests per minute, but it does not meter spend.
+
+Common base URLs:
+
+| Provider | Base URL | Notes |
+|---|---|---|
+| OpenRouter | `https://openrouter.ai/api/v1` | Many models, one key |
+| OpenAI | `https://api.openai.com/v1` | Standard chat models with tools |
+| Groq | `https://api.groq.com/openai/v1` | Fast tool-calling models |
+| Ollama on the host | `http://host.docker.internal:11434/v1` | Set `VELXIO_AI_ALLOW_HTTP=1`; key can be empty |
+
+For Ollama, `docker-compose.yml` already maps `host.docker.internal` to the
+Docker host. Plain HTTP is refused unless `VELXIO_AI_ALLOW_HTTP=1`, and even
+then only for `localhost`, `127.0.0.1`, and `host.docker.internal`. A local
+model is free but CPU-bound; on a small LXC expect slow answers.
+
+The chat transcript is **not** in project snapshots. Snapshot restore affects
+the project, not a person's private conversation. The panel is hidden when
+collaboration is disabled, so the pro overlay does not show it.
+
 ## Backups (stopped)
 
 SQLite is only guaranteed consistent once writers stop, so back up while the
