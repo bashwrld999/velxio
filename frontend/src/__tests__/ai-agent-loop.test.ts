@@ -169,10 +169,52 @@ describe('runAiTurn', () => {
       execute: execute as never,
     });
 
-    // Two nudges at most, then the turn is accepted (no infinite loop).
-    expect(request).toBe(4);
+    // Four nudges at most, then the turn is accepted (no infinite loop).
+    expect(request).toBe(6);
     expect(execute).toHaveBeenCalledWith('check_wiring', '{}', expect.anything());
     expect(messages[1].text).toContain('Wired it.');
+  });
+
+  it('stops a repeated inspection that never changes the state', async () => {
+    const doc = new Y.Doc();
+    let request = 0;
+    const stream = async function* () {
+      request++;
+      yield {
+        toolCalls: [
+          {
+            index: 0,
+            id: `c${request}`,
+            name: 'check_wiring',
+            arguments: '{}',
+          },
+        ],
+      };
+    };
+    const execute = vi.fn(async () => ({
+      ok: true as const,
+      content: '{}',
+      summary: 'wiring complete',
+    }));
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'check',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    // The third identical call is refused before it runs.
+    expect(request).toBe(3);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(messages[1].text).toContain('three times');
   });
 
   it('keeps partial text and marks the turn stopped on abort', async () => {

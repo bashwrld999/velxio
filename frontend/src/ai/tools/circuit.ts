@@ -125,6 +125,34 @@ function truncate(value: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit)}\n… (truncated)` : value;
 }
 
+/** Keep the END of a serial log: boot banners and the latest output matter. */
+function tailText(value: string, limit: number): string {
+  return value.length > limit ? `… (truncated)\n${value.slice(-limit)}` : value;
+}
+
+function boardSerial(boardId: string): {
+  running: boolean;
+  output: string;
+  compiled: boolean;
+} {
+  const board = useSimulatorStore.getState().boards.find((item) => item.id === boardId);
+  return {
+    running: Boolean(board?.running),
+    output: board?.serialOutput ?? '',
+    compiled: Boolean(board?.compiledProgram),
+  };
+}
+
+function activeBoard(boardId?: string | null): BoardInstance | undefined {
+  const state = useSimulatorStore.getState();
+  if (boardId) return state.boards.find((board) => board.id === boardId);
+  return state.boards.find((board) => board.id === state.activeBoardId) ?? state.boards[0];
+}
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function componentLabel(component: { metadataId: string }): string {
   return ComponentRegistry.getInstance().getById(component.metadataId)?.name ?? component.metadataId;
 }
@@ -497,17 +525,15 @@ function chainPositions(state: SimulatorSnapshot): Map<string, { x: number; y: n
   chains.sort((a, b) => a.boardPin.x - b.boardPin.x || a.boardPin.y - b.boardPin.y);
 
   for (const chain of chains) {
-    const steps = chain.steps
-      .map((step) => {
-        const component = componentById.get(step.componentId);
-        if (!component) return null;
-        const box = measureComponentBox(component);
-        const entry = pinOffset(component, step.entryPin);
-        if (!entry) return null;
-        const exit = step.exitPin ? pinOffset(component, step.exitPin) : null;
-        return { step, box, entry, exit };
-      })
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    const steps = chain.steps.flatMap((step) => {
+      const component = componentById.get(step.componentId);
+      if (!component) return [];
+      const box = measureComponentBox(component);
+      const entry = pinOffset(component, step.entryPin);
+      if (!entry) return [];
+      const exit = step.exitPin ? pinOffset(component, step.exitPin) : null;
+      return [{ step, box, entry, exit }];
+    });
     if (steps.length === 0) continue;
 
     const columnWidth = Math.max(64, ...steps.map((step) => step.box.w));
@@ -515,13 +541,13 @@ function chainPositions(state: SimulatorSnapshot): Map<string, { x: number; y: n
     let previousExit: { x: number; y: number } | null = null;
 
     for (const { step, entry, exit } of steps) {
-      const x =
+      const x: number =
         previousExit === null ? centerX - entry.x : previousExit.x - entry.x;
-      const y =
+      const y: number =
         previousExit === null
           ? chain.boardPin.y - entry.y
           : previousExit.y + stackGap - entry.y;
-      const position = { x: Math.round(x), y: Math.round(y) };
+      const position: { x: number; y: number } = { x: Math.round(x), y: Math.round(y) };
       positions.set(step.componentId, position);
       if (exit) {
         previousExit = { x: position.x + exit.x, y: position.y + exit.y };
@@ -578,13 +604,23 @@ function createAutoWire(
       )}. Known ids: ${knownIds()}.`,
     };
   }
-  const startBoard = state.boards.find((board) => board.id === start.componentId);
-  if (startBoard) start = nearestGroundPin(startBoard, start, end);
-  const endBoard = state.boards.find((board) => board.id === end.componentId);
-  if (endBoard) end = nearestGroundPin(endBoard, end, start);
+  let startPointEndpoint = start;
+  let endPointEndpoint = end;
+  const startBoard = state.boards.find(
+    (board) => board.id === startPointEndpoint.componentId,
+  );
+  if (startBoard) {
+    startPointEndpoint = nearestGroundPin(startBoard, startPointEndpoint, endPointEndpoint);
+  }
+  const endBoard = state.boards.find(
+    (board) => board.id === endPointEndpoint.componentId,
+  );
+  if (endBoard) {
+    endPointEndpoint = nearestGroundPin(endBoard, endPointEndpoint, startPointEndpoint);
+  }
 
-  const startPoint = { x: start.x, y: start.y };
-  const endPoint = { x: end.x, y: end.y };
+  const startPoint = { x: startPointEndpoint.x, y: startPointEndpoint.y };
+  const endPoint = { x: endPointEndpoint.x, y: endPointEndpoint.y };
   const boardObstacles = state.boards.map((board) => {
     const box = boardBox(board);
     const margin = 16;
@@ -601,8 +637,8 @@ function createAutoWire(
     [
       ...boardObstacles,
       ...collectComponentObstacles(state.components, [
-        start.componentId,
-        end.componentId,
+        startPointEndpoint.componentId,
+        endPointEndpoint.componentId,
       ]),
     ],
     [],
@@ -611,8 +647,8 @@ function createAutoWire(
   return {
     wire: {
       id: `wire_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
-      start,
-      end,
+      start: startPointEndpoint,
+      end: endPointEndpoint,
       waypoints: normalizeWireWaypoints(
         startPoint,
         routed ?? (elbow ? [elbow] : []),
@@ -1316,7 +1352,7 @@ export const circuitTools: AgentTool[] = [
         fromPin,
         toComponent,
         toPin,
-        argString(args, 'color'),
+        argString(args, 'color') ?? undefined,
       );
       if ('error' in built) return fail(built.error);
       const wire = built.wire;
@@ -1443,6 +1479,12 @@ export const circuitTools: AgentTool[] = [
         undefined,
         compileOptionsForBoard(board, { initiatedBy: 'agent' }),
       );
+      if (result.success) {
+        const program = result.hex_content ?? result.binary_content;
+        if (program) {
+          useSimulatorStore.getState().compileBoardProgram(board.id, program);
+        }
+      }
       const payload = {
         success: result.success,
         stdout: truncate(result.stdout ?? '', 4_000),
@@ -1451,6 +1493,103 @@ export const circuitTools: AgentTool[] = [
       return ok(
         JSON.stringify(payload),
         result.success ? 'compiled successfully' : 'compile failed',
+      );
+    },
+  },
+  {
+    name: 'run_simulation',
+    description:
+      'Start the compiled firmware on a board, wait for serial output, and return it. Use after a successful compile to check the circuit really behaves; observe_ms controls how long to collect output (default 1500).',
+    parameters: {
+      type: 'object',
+      properties: {
+        board_id: { type: 'string', description: 'Optional board id; defaults to the active board' },
+        observe_ms: { type: 'number', description: 'How long to collect serial output, 0-8000' },
+      },
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const boardId = argString(args, 'board_id');
+      const board = activeBoard(boardId);
+      if (!board) return fail('There is no board on the canvas. Call add_board first.');
+      if (!board.compiledProgram) {
+        return fail(
+          `Board ${board.id} has no compiled firmware. Call compile first, then run_simulation.`,
+        );
+      }
+      if (!board.running) {
+        useSimulatorStore.getState().startBoard(board.id);
+      }
+      const requested = Number((args as { observe_ms?: unknown }).observe_ms);
+      const observe = Number.isFinite(requested)
+        ? Math.min(8000, Math.max(0, requested))
+        : 1500;
+      if (observe > 0) await waitMs(observe);
+
+      const live = boardSerial(board.id);
+      return ok(
+        JSON.stringify({
+          board_id: board.id,
+          running: live.running,
+          serial_length: live.output.length,
+          serial_output: tailText(live.output, 4_000),
+        }),
+        live.running ? `running ${board.id}` : `started ${board.id}`,
+      );
+    },
+  },
+  {
+    name: 'get_simulation_output',
+    description:
+      'Read the serial output of a running board, optionally waiting wait_ms for more lines. Use when run_simulation returned little or no output.',
+    parameters: {
+      type: 'object',
+      properties: {
+        board_id: { type: 'string', description: 'Optional board id; defaults to the active board' },
+        wait_ms: { type: 'number', description: 'How long to wait for more output, 0-8000' },
+      },
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const board = activeBoard(argString(args, 'board_id'));
+      if (!board) return fail('There is no board on the canvas.');
+      const requested = Number((args as { wait_ms?: unknown }).wait_ms);
+      const wait = Number.isFinite(requested)
+        ? Math.min(8000, Math.max(0, requested))
+        : 600;
+      if (wait > 0) await waitMs(wait);
+      const live = boardSerial(board.id);
+      return ok(
+        JSON.stringify({
+          board_id: board.id,
+          running: live.running,
+          serial_length: live.output.length,
+          serial_output: tailText(live.output, 4_000),
+        }),
+        live.output.length > 0 ? `read ${live.output.length} serial chars` : 'no serial output yet',
+      );
+    },
+  },
+  {
+    name: 'stop_simulation',
+    description: 'Stop the running simulation (one board, or every running board).',
+    parameters: {
+      type: 'object',
+      properties: {
+        board_id: { type: 'string', description: 'Optional board id; default stops every board' },
+      },
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const state = useSimulatorStore.getState();
+      const requested = argString(args, 'board_id');
+      const targets = requested
+        ? state.boards.filter((board) => board.id === requested)
+        : state.boards.filter((board) => board.running);
+      for (const board of targets) state.stopBoard(board.id);
+      return ok(
+        JSON.stringify({ stopped: targets.map((board) => board.id) }),
+        targets.length > 0 ? `stopped ${targets.length} board(s)` : 'nothing was running',
       );
     },
   },

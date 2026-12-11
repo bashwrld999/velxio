@@ -13,6 +13,9 @@ const state = {
       rotation: 0,
       activeFileGroupId: 'g1',
       languageMode: 'arduino',
+      compiledProgram: null as string | null,
+      running: false,
+      serialOutput: '',
     },
   ],
   components: [] as Array<Record<string, unknown>>,
@@ -25,6 +28,9 @@ const state = {
   removeWire: vi.fn(),
   pushCommand: vi.fn(),
   recalculateAllWirePositions: vi.fn(),
+  compileBoardProgram: vi.fn(),
+  startBoard: vi.fn(),
+  stopBoard: vi.fn(),
 };
 
 vi.mock('../store/useSimulatorStore', () => ({
@@ -143,6 +149,9 @@ beforeEach(() => {
   state.recordRemoveComponent.mockClear();
   state.updateComponent.mockClear();
   state.removeWire.mockClear();
+  state.compileBoardProgram.mockClear();
+  state.startBoard.mockClear();
+  state.stopBoard.mockClear();
   state.boards = [
     {
       id: 'uno',
@@ -152,6 +161,9 @@ beforeEach(() => {
       rotation: 0,
       activeFileGroupId: 'g1',
       languageMode: 'arduino',
+      compiledProgram: null,
+      running: false,
+      serialOutput: '',
     },
   ];
   state.components = [];
@@ -448,6 +460,31 @@ describe('circuit tools', () => {
     const result = await run('verify_circuit', {});
     expect(result.ok).toBe(true);
     expect(JSON.parse(result.ok ? result.content : '{}').available).toBe(false);
+  });
+
+  it('runs compiled firmware and reads serial output', async () => {
+    state.boards[0].compiledProgram = 'hex';
+    state.boards[0].running = true;
+    state.boards[0].serialOutput = 'LED 1 ON\r\nLED 2 ON\r\n';
+    const result = await run('run_simulation', { observe_ms: 0 });
+    expect(result.ok).toBe(true);
+    const payload = JSON.parse(result.ok ? result.content : '{}');
+    expect(payload.running).toBe(true);
+    expect(payload.serial_output).toContain('LED 1 ON');
+    expect(state.startBoard).not.toHaveBeenCalled(); // already running
+  });
+
+  it('refuses to run without compiled firmware', async () => {
+    const result = await run('run_simulation', { observe_ms: 0 });
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toContain('Call compile first');
+  });
+
+  it('stops running boards', async () => {
+    state.boards[0].running = true;
+    const result = await run('stop_simulation', {});
+    expect(result.ok).toBe(true);
+    expect(state.stopBoard).toHaveBeenCalledWith('uno');
   });
 
   it('adds a real board with add_board', async () => {

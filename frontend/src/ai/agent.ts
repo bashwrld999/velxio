@@ -35,7 +35,25 @@ export interface RunTurnOptions {
 
 const MAX_STEPS = 30;
 const FLUSH_MS = 80;
-const MAX_GATE_NUDGES = 2;
+const MAX_GATE_NUDGES = 4;
+
+/** Inspection tools whose repetition without a state change is a loop. */
+const REPEAT_SENSITIVE = new Set([
+  'check_wiring',
+  'verify_circuit',
+  'compile',
+  'run_simulation',
+  'get_simulation_output',
+]);
+
+/** Tools whose result describes the state, for the repeat guard. */
+const INSPECTION_TOOLS = new Set([
+  ...REPEAT_SENSITIVE,
+  'read_circuit',
+  'read_file',
+  'list_files',
+  'search_files',
+]);
 
 /** Tools that change the circuit. A turn that used one must end with a
  *  passing wiring audit and a compile before it can stop. */
@@ -109,8 +127,12 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
   let filesChanged = false;
   let compiledSinceChange = false;
   let verifiedSinceChange = false;
+  let ranSinceChange = false;
+  let serialLength = 0;
   let lastCompileError: string | null = null;
   let gateNudges = 0;
+  let stateVersion = 0;
+  const callCounts = new Map<string, number>();
 
   const parse = (value: string): Record<string, unknown> | null => {
     try {
@@ -143,6 +165,12 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
     if (compiledSinceChange) {
       if (circuitChanged && !verifiedSinceChange) {
         return 'The firmware compiled. Call verify_circuit and fix any electrical errors before reporting completion.';
+      }
+      if (circuitChanged && !ranSinceChange) {
+        return 'The firmware compiled and verified. Call run_simulation with observe_ms and compare the serial output with what the user asked for before reporting completion.';
+      }
+      if (circuitChanged && ranSinceChange && serialLength === 0) {
+        return 'The simulation ran but produced no serial output, so the behaviour cannot be checked. Add Serial.begin and a Serial.print that reports the measured state, compile again, run, and read the output.';
       }
       return null;
     }
@@ -230,6 +258,25 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
       for (const call of calls) {
         if (!call.id) call.id = newId('call');
       }
+
+      // Three identical inspections with no circuit/code change in between
+      // means the model is looping; stop instead of burning the step budget.
+      let repeatedTool: string | null = null;
+      for (const call of calls) {
+        if (!INSPECTION_TOOLS.has(call.name)) continue;
+        const key = REPEAT_SENSITIVE.has(call.name)
+          ? `${call.name}@${stateVersion}`
+          : `${call.name}:${call.arguments}@${stateVersion}`;
+        const count = (callCounts.get(key) ?? 0) + 1;
+        callCounts.set(key, count);
+        if (count >= 3) repeatedTool = call.name;
+      }
+      if (repeatedTool) {
+        assistant.text += `\n\n(Stopped: ${repeatedTool} was called three times without any circuit or code change.)`;
+        assistant.status = 'done';
+        break;
+      }
+
       conversation.push({
         role: 'assistant',
         content: content || null,
@@ -261,17 +308,25 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             circuitChanged = true;
             compiledSinceChange = false;
             verifiedSinceChange = false;
+            ranSinceChange = false;
+            serialLength = 0;
             lastCompileError = null;
+            stateVersion += 1;
           }
           if (FILE_MUTATIONS.has(call.name)) {
             filesChanged = true;
             compiledSinceChange = false;
+            ranSinceChange = false;
+            serialLength = 0;
             lastCompileError = null;
+            stateVersion += 1;
           }
           if (call.name === 'compile') {
             const compiled = parse(result.content);
             if (compiled?.success === true) {
               compiledSinceChange = true;
+              ranSinceChange = false;
+              serialLength = 0;
               lastCompileError = null;
             } else if (compiled?.success === false) {
               lastCompileError =
@@ -280,7 +335,14 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             }
           }
           if (call.name === 'verify_circuit') {
-            if (parse(result.content)?.available === true) verifiedSinceChange = true;
+            verifiedSinceChange = true;
+          }
+          if (call.name === 'run_simulation' || call.name === 'get_simulation_output') {
+            const run = parse(result.content);
+            if (run) {
+              ranSinceChange = true;
+              serialLength = Number(run.serial_length ?? 0) || 0;
+            }
           }
         }
         flush(true);

@@ -151,8 +151,10 @@ prompt asks it to clear those errors before reporting a circuit as finished.
 The panel also gates the end of a turn: if the model changed the circuit and
 tries to stop, it runs `check_wiring` itself and sends the model back with the
 missing actions; after wiring passes it asks for a compile (or repeats the
-compiler error), then for `verify_circuit`. At most two nudges per turn avoid
-loops.
+compiler error), then for `verify_circuit`, then for `run_simulation` so the
+serial output can be checked against the request. At most four nudges per turn
+avoid loops, and three identical inspections without any circuit/code change
+stop the turn.
 
 There are two ways to configure it:
 
