@@ -162,7 +162,8 @@ There are two ways to configure it:
    AI", and enter a base URL, model, and key. Any OpenAI-compatible endpoint
    works. The values live in that browser's `localStorage`; the key is sent
    only to this server over HTTPS and is forwarded once, not stored. "Forget
-   key" clears it.
+   key" clears it. The model field is a picker: it asks that provider's
+   `/models` endpoint and lists what the key can actually use.
 2. **The server offers a default.** Set these in `.env` and recreate the
    container, and anyone can choose "Use this server's AI" without entering a
    key:
@@ -171,11 +172,27 @@ There are two ways to configure it:
    VELXIO_AI_BASE_URL=https://openrouter.ai/api/v1
    VELXIO_AI_API_KEY=sk-or-...
    VELXIO_AI_MODEL=anthropic/claude-sonnet-4
+   # Optional: only offer these models in server mode.
+   # VELXIO_AI_MODELS=anthropic/claude-sonnet-4,openai/gpt-4.1
    ```
 
    With this setting, every person who passes the Caddy gate spends the host's
    provider budget. The proxy caps output tokens, concurrent streams, and
-   requests per minute, but it does not meter spend.
+   requests per minute, but it does not meter spend. `VELXIO_AI_MODEL` is the
+   default; the picker lists every model the provider returns, and
+   `VELXIO_AI_MODELS` (comma-separated) limits that list. The default is always
+   allowed even when it is not listed.
+
+The picker is the button under "Your AI" in the drawer header. It searches the
+provider's live catalog and shows a model's context size, price, and whether it
+supports tools. A model without tool support can chat about the project but
+cannot edit the circuit or files; the drawer says so when one is selected.
+
+Token counts come from the provider's own `usage` on the stream, summed per
+turn, with input, output, and cached tokens in the counter's popover. Providers
+that do not report usage get a character estimate marked `~`. When the last
+request used 80% or more of the selected model's context window, the drawer
+suggests starting a new chat instead of silently truncating.
 
 Common base URLs:
 
