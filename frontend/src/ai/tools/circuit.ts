@@ -59,6 +59,68 @@ function pinsFor(id: string): string[] {
   return info ? info.map((pin) => pin.name) : [];
 }
 
+/** Natural-language pin spellings the model reaches for before it has read
+ *  the exact names ("anode" for A, "ground" for GND.1, …). */
+const PIN_ALIASES: Record<string, string[]> = {
+  anode: ['a', '+', 'anode'],
+  cathode: ['c', 'k', '-', 'cathode'],
+  positive: ['+', 'vcc', 'vdd', 'vin', 'a'],
+  negative: ['-', 'gnd', 'vss', 'c'],
+  gnd: ['gnd', 'gnd.1', 'gnd.2', 'gnd.3', 'vss', '-'],
+  ground: ['gnd', 'gnd.1', 'gnd.2', 'gnd.3', 'vss', '-'],
+  vcc: ['vcc', '5v', '3v3', '3.3v', 'vdd', 'vin'],
+  vdd: ['vdd', 'vcc', '5v', '3v3', '3.3v'],
+  '5v': ['5v', 'vcc', 'vdd', 'vin', 'vbus'],
+  '3v3': ['3v3', '3.3v', 'vcc', 'vdd'],
+  sda: ['sda', 'sdin', 'data'],
+  scl: ['scl', 'sck', 'sclk', 'clock'],
+};
+
+/**
+ * Map the name a model wrote to the element's real pin name. Exact names and
+ * case differences win; then the pin description ("Anode"/"Cathode"), then a
+ * punctuation-insensitive match, then the small alias table. Unknown names
+ * come back unchanged so the caller can report the real pin list.
+ */
+function resolvePinName(elementId: string, pinName: string): string {
+  const raw = pinName.trim();
+  if (!raw || typeof document === 'undefined') return raw;
+  const info = readPinInfo<{ name?: string; description?: string }>(
+    document.getElementById(elementId),
+  );
+  if (!info || info.length === 0) return raw;
+
+  const names = info
+    .map((pin) => String(pin.name ?? ''))
+    .filter((name) => name.length > 0);
+  const lower = raw.toLowerCase();
+  const exact = names.find((name) => name.toLowerCase() === lower);
+  if (exact) return exact;
+
+  const byDescription = info.find(
+    (pin) => String(pin.description ?? '').toLowerCase() === lower,
+  );
+  if (byDescription?.name) return String(byDescription.name);
+
+  const normalized = lower.replace(/[^a-z0-9]/g, '');
+  const byNormalized = names.find(
+    (name) => name.toLowerCase().replace(/[^a-z0-9]/g, '') === normalized,
+  );
+  if (byNormalized) return byNormalized;
+
+  for (const alias of PIN_ALIASES[lower] ?? []) {
+    const match = names.find((name) => name.toLowerCase() === alias);
+    if (match) return match;
+  }
+  return raw;
+}
+
+/** The real pin names for an element, or an empty list when not mounted. */
+function pinHint(elementId: string): string {
+  const pins = pinsFor(elementId);
+  return pins.length > 0 ? pins.slice(0, 20).join(', ') : '(not mounted yet)';
+}
+
 function truncate(value: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit)}\n… (truncated)` : value;
 }
@@ -503,13 +565,17 @@ function createAutoWire(
   let start = endpointFor(fromComponent, fromPin);
   if (!start) {
     return {
-      error: `Could not resolve ${fromComponent}:${fromPin}. Known ids: ${knownIds()}.`,
+      error: `Could not resolve ${fromComponent}:${fromPin}. Available pins: ${pinHint(
+        fromComponent,
+      )}. Known ids: ${knownIds()}.`,
     };
   }
   let end = endpointFor(toComponent, toPin);
   if (!end) {
     return {
-      error: `Could not resolve ${toComponent}:${toPin}. Known ids: ${knownIds()}.`,
+      error: `Could not resolve ${toComponent}:${toPin}. Available pins: ${pinHint(
+        toComponent,
+      )}. Known ids: ${knownIds()}.`,
     };
   }
   const startBoard = state.boards.find((board) => board.id === start.componentId);
@@ -563,20 +629,22 @@ function endpointFor(componentId: string, pinName: string): WireEndpoint | null 
   const state = useSimulatorStore.getState();
   const board = state.boards.find((item) => item.id === componentId);
   if (board) {
-    const position = boardPinPosition(board, pinName);
-    return position ? { componentId, pinName, ...position } : null;
+    const resolved = resolvePinName(board.id, pinName);
+    const position = boardPinPosition(board, resolved);
+    return position ? { componentId, pinName: resolved, ...position } : null;
   }
   const component = state.components.find((item) => item.id === componentId);
   if (!component) return null;
+  const resolved = resolvePinName(component.id, pinName);
   const rotation = Number(component.properties?.rotation) || 0;
   const position = calculatePinPosition(
     componentId,
-    pinName,
+    resolved,
     component.x + 6,
     component.y + 6,
     rotation,
   );
-  return position ? { componentId, pinName, ...position } : null;
+  return position ? { componentId, pinName: resolved, ...position } : null;
 }
 
 /** All GND pins are electrically the same; use the one nearest the other end

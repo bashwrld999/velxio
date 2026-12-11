@@ -33,7 +33,7 @@ export interface RunTurnOptions {
   execute?: typeof executeTool;
 }
 
-const MAX_STEPS = 12;
+const MAX_STEPS = 30;
 const FLUSH_MS = 80;
 
 function newId(prefix: string): string {

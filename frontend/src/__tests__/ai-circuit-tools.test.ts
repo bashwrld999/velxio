@@ -123,6 +123,7 @@ vi.mock('../simulation/verify/verifyFromStore', () => ({
 }));
 
 import { boardPinPosition } from '../utils/boardGeometry';
+import { calculatePinPosition } from '../utils/pinPositionCalculator';
 import { compileCode } from '../services/compilation';
 import { verifyCircuitFromStore } from '../simulation/verify/verifyFromStore';
 import { circuitTools } from '../ai/tools/circuit';
@@ -350,6 +351,75 @@ describe('circuit tools', () => {
     const report = JSON.parse(result.ok ? result.content : '{}');
     expect(report.complete).toBe(false);
     expect(report.boards_without_ground).toContain('uno');
+  });
+
+  it('resolves natural pin names like anode and cathode', async () => {
+    class FakeElement {}
+    const fake = {
+      pinInfo: [
+        { name: 'A', description: 'Anode' },
+        { name: 'C', description: 'Cathode' },
+      ],
+      closest: () => null,
+      offsetWidth: 0,
+      offsetHeight: 0,
+    };
+    vi.stubGlobal('HTMLElement', FakeElement);
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => (id === 'led_1' ? fake : null),
+    });
+    try {
+      state.components = [
+        { id: 'led_1', metadataId: 'led', x: 30, y: 40, properties: {} },
+      ];
+      const result = await run('connect_pins', {
+        from_component: 'uno',
+        from_pin: '8',
+        to_component: 'led_1',
+        to_pin: 'anode',
+      });
+      expect(result.ok).toBe(true);
+      expect(state.addWire).toHaveBeenCalledWith(
+        expect.objectContaining({
+          end: expect.objectContaining({ componentId: 'led_1', pinName: 'A' }),
+        }),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('lists a part\'s available pins when a pin cannot be resolved', async () => {
+    class FakeElement {}
+    const fake = {
+      pinInfo: [
+        { name: 'A', description: 'Anode' },
+        { name: 'C', description: 'Cathode' },
+      ],
+      closest: () => null,
+      offsetWidth: 0,
+      offsetHeight: 0,
+    };
+    vi.stubGlobal('HTMLElement', FakeElement);
+    vi.stubGlobal('document', {
+      getElementById: (id: string) => (id === 'led_1' ? fake : null),
+    });
+    vi.mocked(calculatePinPosition).mockReturnValueOnce(null);
+    try {
+      state.components = [
+        { id: 'led_1', metadataId: 'led', x: 30, y: 40, properties: {} },
+      ];
+      const result = await run('connect_pins', {
+        from_component: 'uno',
+        from_pin: '8',
+        to_component: 'led_1',
+        to_pin: 'zzz',
+      });
+      expect(result.ok).toBe(false);
+      expect((result as { error: string }).error).toContain('Available pins: A, C');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('reports electrical errors from the verifier', async () => {
