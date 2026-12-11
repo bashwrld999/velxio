@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
+import secrets
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -57,6 +59,9 @@ class ChatRequest(BaseModel):
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]] | None = None
     temperature: float | None = None
+    # OpenCode Go requires a stable per-conversation id in this header. The
+    # panel supplies one; the proxy generates one if an older client does not.
+    session_id: str | None = None
     provider: CustomProvider | None = None
 
 
@@ -158,6 +163,11 @@ def _check_rate(ip: str, per_minute: int) -> None:
     _rate_buckets[ip] = recent
 
 
+def _is_opencode_host(base_url: str) -> bool:
+    host = (urlsplit(base_url).hostname or "").lower()
+    return host == "opencode.ai" or host.endswith(".opencode.ai")
+
+
 def _validate(body: ChatRequest) -> None:
     if not 1 <= len(body.messages) <= _MAX_MESSAGES:
         raise HTTPException(status_code=422, detail="Send between 1 and 100 messages.")
@@ -168,6 +178,10 @@ def _validate(body: ChatRequest) -> None:
         raise HTTPException(status_code=413, detail="The AI request is too large.")
     if body.tools is not None and len(body.tools) > _MAX_TOOLS:
         raise HTTPException(status_code=422, detail="Too many tools.")
+    if body.session_id is not None:
+        session = body.session_id.strip()
+        if not session or len(session) > 100 or not re.fullmatch(r"[A-Za-z0-9._:-]+", session):
+            raise HTTPException(status_code=422, detail="Invalid session id.")
 
 
 @router.get("/status")
@@ -203,9 +217,19 @@ async def ai_chat(request: Request, body: ChatRequest) -> Response:
     if body.temperature is not None:
         payload["temperature"] = max(0.0, min(2.0, body.temperature))
 
-    headers = {"Content-Type": "application/json"}
+    headers = {
+        "Content-Type": "application/json",
+        # OpenCode Go asks clients to identify themselves instead of using a
+        # generic SDK/HTTP-library user agent.
+        "User-Agent": "velxio-ai-panel/1.0",
+    }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    if _is_opencode_host(base_url):
+        # Stable per-conversation id for routing and prompt-cache affinity.
+        headers["x-opencode-session"] = (
+            (body.session_id or "").strip() or secrets.token_hex(16)
+        )
 
     client = _client_factory(
         timeout=httpx.Timeout(connect=15.0, read=timeout, write=60.0, pool=15.0)

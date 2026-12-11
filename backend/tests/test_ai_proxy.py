@@ -195,6 +195,82 @@ def test_custom_http_provider_rejects_other_hosts(monkeypatch):
     assert response.status_code == 422
 
 
+def test_opencode_provider_gets_session_and_user_agent(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["session"] = request.headers.get("x-opencode-session")
+        seen["ua"] = request.headers.get("user-agent")
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/chat",
+        json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "session_id": "conv-123",
+            "provider": {
+                "base_url": "https://opencode.ai/inference/go/openai/v1",
+                "model": "deepseek-v4.1-flash",
+                "api_key": "oc_sk_test",
+            },
+        },
+    )
+    assert response.status_code == 200
+    assert seen["session"] == "conv-123"
+    assert seen["ua"] == "velxio-ai-panel/1.0"
+
+
+def test_opencode_provider_generates_session_when_missing(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["session"] = request.headers.get("x-opencode-session")
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/chat",
+        json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "provider": {
+                "base_url": "https://opencode.ai/inference/go/openai/v1",
+                "model": "deepseek-v4.1-flash",
+                "api_key": "oc_sk_test",
+            },
+        },
+    )
+    assert response.status_code == 200
+    assert seen["session"]
+
+
+def test_non_opencode_provider_omits_session(monkeypatch):
+    seen = {}
+
+    def handler(request):
+        seen["session"] = request.headers.get("x-opencode-session")
+        return httpx.Response(200, stream=httpx.ByteStream(b"data: [DONE]\n\n"))
+
+    install_mock(monkeypatch, handler)
+    client = TestClient(make_app())
+    response = client.post(
+        "/api/ai/chat",
+        json={
+            "messages": [{"role": "user", "content": "hi"}],
+            "session_id": "conv-123",
+            "provider": {
+                "base_url": "https://mine.test/v1",
+                "model": "my/model",
+                "api_key": "my-key",
+            },
+        },
+    )
+    assert response.status_code == 200
+    assert seen["session"] is None
+
+
 def test_chat_rejects_oversized_input(monkeypatch):
     monkeypatch.setenv("VELXIO_AI_BASE_URL", "https://provider.test/v1")
     monkeypatch.setenv("VELXIO_AI_MODEL", "test/model")

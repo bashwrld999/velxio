@@ -8,7 +8,7 @@
  */
 
 import type * as Y from 'yjs';
-import { trimMessages } from './chatStore';
+import { getSessionId, trimMessages } from './chatStore';
 import { buildProviderMessages, buildSystemPrompt } from './prompt';
 import { streamCompletion } from './provider';
 import { executeTool, toolDefinitions } from './tools';
@@ -105,6 +105,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
         {
           messages: conversation,
           tools: toolDefinitions(),
+          session_id: getSessionId(options.projectId),
           provider: providerOverride,
         },
         options.signal,

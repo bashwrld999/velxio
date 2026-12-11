@@ -173,6 +173,10 @@ app does not create that key by itself. Some Go models are served natively via
 Responses or Anthropic Messages; the panel speaks Chat Completions, so pick a
 Chat Completions model (`deepseek-*`, `glm-*`, `kimi-*`).
 
+Go requires a stable `x-opencode-session` header and a non-generic user agent.
+The proxy adds both automatically (the panel supplies a per-project session id),
+so you do not need to configure anything extra for it.
+
 For Ollama, `docker-compose.yml` already maps `host.docker.internal` to the
 Docker host. Plain HTTP is refused unless `VELXIO_AI_ALLOW_HTTP=1`, and even
 then only for `localhost`, `127.0.0.1`, and `host.docker.internal`. A local

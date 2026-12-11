@@ -113,6 +113,22 @@ export function clearChat(projectId: string): void {
   remove(chatKey(projectId));
 }
 
+/**
+ * A stable id for one browser's conversation about one project. OpenCode Go
+ * requires it in `x-opencode-session`; other providers ignore it.
+ */
+export function getSessionId(projectId: string): string {
+  const key = `velxio.ai.session.${projectId}.v1`;
+  const existing = read(key);
+  if (existing) return existing;
+  const generated =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `s_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  write(key, generated);
+  return generated;
+}
+
 const DEFAULT_PROVIDER: ProviderSettings = {
   mode: 'server',
   baseUrl: '',

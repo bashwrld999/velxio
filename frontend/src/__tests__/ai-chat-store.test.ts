@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   clearChat,
   clearProviderKey,
+  getSessionId,
   loadChat,
   loadProvider,
   recoverStreaming,
@@ -57,5 +58,11 @@ describe('chat store', () => {
     clearProviderKey();
     expect(loadProvider().apiKey).toBe('');
     expect(loadProvider().mode).toBe('custom');
+  });
+
+  it('keeps a stable session id per project', () => {
+    const first = getSessionId('p1');
+    expect(getSessionId('p1')).toBe(first);
+    expect(getSessionId('p2')).not.toBe(first);
   });
 });

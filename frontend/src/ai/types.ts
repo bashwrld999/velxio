@@ -52,6 +52,9 @@ export interface ProviderMessage {
 export interface ChatRequest {
   messages: ProviderMessage[];
   tools?: ToolSchema[];
+  /** Stable per-conversation id; forwarded to OpenCode Go as
+   *  `x-opencode-session` for routing and prompt-cache affinity. */
+  session_id?: string;
   provider?: {
     base_url: string;
     model: string;
