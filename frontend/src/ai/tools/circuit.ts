@@ -24,20 +24,19 @@ import {
   collectSketchFilesForBoard,
   compileOptionsForBoard,
 } from '../../utils/boardCompile';
-import { boardBox, boardPinPosition } from '../../utils/boardGeometry';
+import { boardBox, boardPinPosition, boardSize } from '../../utils/boardGeometry';
 import { calculatePinPosition } from '../../utils/pinPositionCalculator';
 import { readPinInfo } from '../../utils/readPinInfo';
 import {
   collectComponentObstacles,
-  collectWireSegments,
   routeAroundObstacles,
 } from '../../utils/wireAutoRoute';
 import { autoWireColor, normalizeWireWaypoints, previewElbow } from '../../utils/wireUtils';
 import { isBreadboard } from '../../utils/breadboardNets';
 import {
+  boxesOverlap,
   computeTidyLayout,
   findFreeCell,
-  orderByConnectivity,
   unionBoxes,
   type Box,
 } from './layout';
@@ -97,9 +96,23 @@ function resolveBoardKind(raw: string): BoardKind | null {
   );
 }
 
-function nextBoardSpot(): { x: number; y: number } {
+function nextBoardSpot(boardKind?: BoardKind): { x: number; y: number } {
   const state = useSimulatorStore.getState();
-  if (state.boards.length === 0) return { x: 40, y: 40 };
+  if (state.boards.length === 0) {
+    const parts = state.components.filter(
+      (component) => !isBreadboard(component.metadataId),
+    );
+    const area = unionBoxes(parts.map((component) => measureComponentBox(component)));
+    if (!area) return { x: 40, y: 40 };
+    // Parts were added before their board: put the board to their left anyway
+    // so the signal still flows right instead of the board landing on top of
+    // the parts the model already placed.
+    const width = boardKind ? boardSize(boardKind).w : 274;
+    return {
+      x: Math.max(20, Math.round(area.left - width - 80)),
+      y: Math.round(area.top),
+    };
+  }
   const boxes = state.boards.map((board) => boardBox(board));
   const right = Math.max(...boxes.map((box) => box.left + box.w));
   const top = Math.min(...boxes.map((box) => box.top));
@@ -115,7 +128,7 @@ function addBoardFromArgs(args: unknown): ToolResult {
   if (!kind) {
     return fail(`Unknown board "${raw}". Supported: ${BOARD_KINDS.join(', ')}.`);
   }
-  const spot = nextBoardSpot();
+  const spot = nextBoardSpot(kind);
   const id = useSimulatorStore.getState().addBoard(kind, spot.x, spot.y);
   return ok(
     JSON.stringify({ id, board_kind: kind, fqbn: fqbnForLanguage(kind, 'arduino') }),
@@ -147,16 +160,314 @@ function measureComponentBox(component: {
   };
 }
 
-/** First free cell outside every board and part, sized for the new part. */
-function nextFreeSpot(size = { w: 120, h: 120 }): { x: number; y: number } {
+type SimulatorSnapshot = ReturnType<typeof useSimulatorStore.getState>;
+
+/** Names that feed power/ground rather than carrying a signal. A row anchored
+ *  on one of these would line the parts up with the wrong header. */
+const POWER_PIN_PATTERN =
+  /^(agnd|dgnd|gnd|5v|3v3|3\.3v|vin|vbus|vsys|vcc|vdd|avcc|aref|ioref|reset|pwr|power)/i;
+
+function isPowerPin(pinName: string): boolean {
+  return POWER_PIN_PATTERN.test(pinName);
+}
+
+/** Parts already plugged into a breadboard belong to it; they are not moved
+ *  by placement or tidy (their wires are breadboard-hole wires). */
+function seatedPartIds(state: SimulatorSnapshot): Set<string> {
+  const seated = new Set<string>();
+  for (const wire of state.wires) {
+    if (!wire.bb) continue;
+    seated.add(wire.start.componentId);
+    seated.add(wire.end.componentId);
+  }
+  return seated;
+}
+
+function movableParts(state: SimulatorSnapshot) {
+  const seated = seatedPartIds(state);
+  return state.components.filter(
+    (component) => !isBreadboard(component.metadataId) && !seated.has(component.id),
+  );
+}
+
+/**
+ * Y of the board signal pin the parts line up with: the highest wired GPIO,
+ * else the board's own top header pin. Keeping the row on this height makes
+ * board → part wires run straight across instead of dropping from the edge.
+ */
+function boardSignalAnchorY(state: SimulatorSnapshot): number | undefined {
+  const boardIds = new Set(state.boards.map((board) => board.id));
+  let anchor: number | undefined;
+  for (const wire of state.wires) {
+    for (const end of [wire.start, wire.end]) {
+      if (!boardIds.has(end.componentId) || isPowerPin(end.pinName)) continue;
+      anchor = anchor === undefined ? end.y : Math.min(anchor, end.y);
+    }
+  }
+  if (anchor !== undefined || typeof document === 'undefined') return anchor;
+
+  for (const board of state.boards) {
+    const info = readPinInfo<{ name: string; x: number; y: number }>(
+      document.getElementById(board.id),
+    );
+    if (!info) continue;
+    for (const pin of info) {
+      if (isPowerPin(pin.name)) continue;
+      const position = boardPinPosition(board, pin.name);
+      if (!position) continue;
+      anchor = anchor === undefined ? position.y : Math.min(anchor, position.y);
+    }
+    if (anchor !== undefined) return anchor;
+  }
+  return undefined;
+}
+
+/**
+ * Slot for one part in the same compact row the tidy pass builds, without
+ * moving anything already on the canvas. Existing parts are measured and kept
+ * in insertion order, so each new part drops into the next free slot — where
+ * it would have been if the whole circuit had been laid out at once.
+ */
+function slotForPart(
+  state: SimulatorSnapshot,
+  part: { id: string; w: number; h: number },
+  others: Array<{ id: string; box: Box }>,
+): { x: number; y: number } {
+  const area = unionBoxes(state.boards.map((board) => boardBox(board)));
+  const anchorY = boardSignalAnchorY(state);
+  const positions = computeTidyLayout(
+    [
+      ...others.map((item) => ({ id: item.id, w: item.box.w, h: item.box.h })),
+      { id: part.id, w: part.w, h: part.h },
+    ],
+    area,
+    anchorY,
+  );
+  const target = positions.get(part.id);
+  if (!target) return { x: 40, y: 40 };
+
+  const obstacles = [
+    ...others.map((item) => item.box),
+    ...state.boards.map((board) => boardBox(board)),
+  ];
+  const candidate: Box = { left: target.x, top: target.y, w: part.w, h: part.h };
+  if (!obstacles.some((box) => boxesOverlap(candidate, box, 8))) return target;
+  return findFreeCell(obstacles, { w: part.w, h: part.h }, target);
+}
+
+async function waitForMount(id: string): Promise<void> {
+  if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') {
+    return;
+  }
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const element = document.getElementById(id);
+    if (element && element.offsetWidth > 0) return;
+  }
+}
+
+/**
+ * Re-measure a just-added part once it is on the canvas and drop it into its
+ * real slot. The initial estimate can only guess its width/height, and a
+ * vertical resistor is nothing like a display.
+ */
+async function settleAddedPart(
+  created: { id: string; x: number; y: number },
+  fallback: { w: number; h: number },
+): Promise<{ x: number; y: number }> {
+  await waitForMount(created.id);
   const state = useSimulatorStore.getState();
-  const boards = state.boards.map((board) => boardBox(board));
-  const parts = state.components.map((component) => measureComponentBox(component));
-  const area = unionBoxes(boards);
-  const start = area
-    ? { x: Math.round(area.left + area.w + 32), y: Math.round(area.top) }
-    : { x: 40, y: 40 };
-  return findFreeCell([...boards, ...parts], size, start);
+  const component = state.components.find((item) => item.id === created.id);
+  if (!component) return { x: created.x, y: created.y };
+
+  const measured = measureComponentBox(component);
+  const size = measured.w > 0 && measured.h > 0 ? measured : fallback;
+  const others = movableParts(state)
+    .filter((item) => item.id !== created.id)
+    .map((item) => ({ id: item.id, box: measureComponentBox(item) }));
+  const target = slotForPart(state, { id: created.id, w: size.w, h: size.h }, others);
+  if (target.x === created.x && target.y === created.y) return target;
+
+  // The add command captured this same object for redo; move it too so a
+  // redo lands the part in its placed slot, not the provisional one.
+  created.x = target.x;
+  created.y = target.y;
+  useSimulatorStore.getState().updateComponent(created.id, {
+    x: target.x,
+    y: target.y,
+  });
+  return target;
+}
+
+interface ChainStep {
+  componentId: string;
+  entryPin: string;
+  exitPin?: string;
+}
+
+interface PartChain {
+  boardPin: { x: number; y: number };
+  steps: ChainStep[];
+}
+
+/** Pin position relative to the component's (x, y), rotation included. */
+function pinOffset(
+  component: { id: string; properties?: Record<string, unknown> },
+  pinName: string,
+): { x: number; y: number } | null {
+  const rotation = Number(component.properties?.rotation) || 0;
+  return calculatePinPosition(component.id, pinName, 6, 6, rotation);
+}
+
+/**
+ * Every series path that starts at a board signal pin and walks through
+ * parts until it reaches the board (usually a GND pin). This is the shape a
+ * breadboard build has: one vertical column per GPIO, components in signal
+ * order, ground at the bottom.
+ */
+function buildPartChains(state: SimulatorSnapshot): PartChain[] {
+  const boardIds = new Set(state.boards.map((board) => board.id));
+  const componentById = new Map(
+    state.components.map((component) => [component.id, component]),
+  );
+  const movable = new Set(movableParts(state).map((component) => component.id));
+  const byComponent = new Map<string, Wire[]>();
+  for (const wire of state.wires) {
+    if (wire.bb) continue;
+    for (const end of [wire.start, wire.end]) {
+      const list = byComponent.get(end.componentId) ?? [];
+      list.push(wire);
+      byComponent.set(end.componentId, list);
+    }
+  }
+
+  const used = new Set<string>();
+  const chains: PartChain[] = [];
+  for (const wire of state.wires) {
+    if (wire.bb || used.has(wire.id)) continue;
+    const startOnBoard = boardIds.has(wire.start.componentId);
+    const endOnBoard = boardIds.has(wire.end.componentId);
+    if (startOnBoard === endOnBoard) continue; // part→part or board→board
+    const boardEnd = startOnBoard ? wire.start : wire.end;
+    const partEnd = startOnBoard ? wire.end : wire.start;
+    if (isPowerPin(boardEnd.pinName)) continue;
+    if (!movable.has(partEnd.componentId)) continue;
+
+    used.add(wire.id);
+    const steps: ChainStep[] = [];
+    let componentId = partEnd.componentId;
+    let entryPin = partEnd.pinName;
+
+    while (movable.has(componentId)) {
+      if (!componentById.has(componentId)) break;
+      const edges = (byComponent.get(componentId) ?? []).filter(
+        (candidate) => !candidate.bb && !used.has(candidate.id),
+      );
+      // Continue along another part before taking a wire back to the board.
+      const next =
+        edges.find((candidate) => {
+          const otherId =
+            candidate.start.componentId === componentId
+              ? candidate.end.componentId
+              : candidate.start.componentId;
+          return movable.has(otherId);
+        }) ?? edges[0];
+
+      let exitPin: string | undefined;
+      if (next) {
+        used.add(next.id);
+        exitPin =
+          next.start.componentId === componentId ? next.start.pinName : next.end.pinName;
+      }
+      steps.push({ componentId, entryPin, exitPin });
+      if (!next) break;
+
+      const otherEnd = next.start.componentId === componentId ? next.end : next.start;
+      if (!movable.has(otherEnd.componentId)) break;
+      componentId = otherEnd.componentId;
+      entryPin = otherEnd.pinName;
+    }
+
+    if (steps.length > 0) chains.push({ boardPin: boardEnd, steps });
+  }
+  return chains;
+}
+
+/**
+ * Lay each chain out as a vertical column beside the board. Each part is
+ * placed so its connecting pin sits exactly on the previous part's pin: the
+ * wire between them is then a straight line instead of a loop around the
+ * body. Columns are ordered by the board pin they start from, so the wires
+ * do not cross each other.
+ */
+function chainPositions(state: SimulatorSnapshot): Map<string, { x: number; y: number }> {
+  const positions = new Map<string, { x: number; y: number }>();
+  const chains = buildPartChains(state);
+  if (chains.length === 0) return positions;
+  const componentById = new Map(
+    state.components.map((component) => [component.id, component]),
+  );
+  const area = unionBoxes(state.boards.map((board) => boardBox(board)));
+  const columnGap = 72;
+  const stackGap = 30;
+  let columnX = area ? area.left + area.w + 64 : 64;
+
+  chains.sort((a, b) => a.boardPin.x - b.boardPin.x || a.boardPin.y - b.boardPin.y);
+
+  for (const chain of chains) {
+    const steps = chain.steps
+      .map((step) => {
+        const component = componentById.get(step.componentId);
+        if (!component) return null;
+        const box = measureComponentBox(component);
+        const entry = pinOffset(component, step.entryPin);
+        if (!entry) return null;
+        const exit = step.exitPin ? pinOffset(component, step.exitPin) : null;
+        return { step, box, entry, exit };
+      })
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    if (steps.length === 0) continue;
+
+    const columnWidth = Math.max(64, ...steps.map((step) => step.box.w));
+    const centerX = columnX + columnWidth / 2;
+    let previousExit: { x: number; y: number } | null = null;
+
+    for (const { step, entry, exit } of steps) {
+      const x =
+        previousExit === null ? centerX - entry.x : previousExit.x - entry.x;
+      const y =
+        previousExit === null
+          ? chain.boardPin.y - entry.y
+          : previousExit.y + stackGap - entry.y;
+      const position = { x: Math.round(x), y: Math.round(y) };
+      positions.set(step.componentId, position);
+      if (exit) {
+        previousExit = { x: position.x + exit.x, y: position.y + exit.y };
+      }
+    }
+    columnX += columnWidth + columnGap;
+  }
+  return positions;
+}
+
+/** Move parts to their chain positions without touching history: this is a
+ *  layout adjustment, not a content edit, and it runs while the model wires
+ *  a chain up. */
+function applyChainPositions(state: SimulatorSnapshot): number {
+  const positions = chainPositions(state);
+  if (positions.size === 0) return 0;
+  let moved = 0;
+  useSimulatorStore.setState((current) => ({
+    components: current.components.map((component) => {
+      const position = positions.get(component.id);
+      if (!position) return component;
+      if (component.x === position.x && component.y === position.y) return component;
+      moved += 1;
+      return { ...component, x: position.x, y: position.y };
+    }),
+  }));
+  if (moved > 0) useSimulatorStore.getState().recalculateAllWirePositions();
+  return moved;
 }
 
 function endpointFor(componentId: string, pinName: string): WireEndpoint | null {
@@ -315,7 +626,7 @@ export const circuitTools: AgentTool[] = [
   {
     name: 'add_component',
     description:
-      'Add a part (LED, resistor, sensor, display) by metadata id. The canvas places it in a free spot beside the board. Boards are added with add_board.',
+      'Add a part (LED, resistor, sensor, display) by metadata id. The canvas places it beside the board; once you wire it, it settles into a vertical column with the rest of its chain so the circuit stays neat without a tidy pass. Boards are added with add_board.',
     parameters: {
       type: 'object',
       properties: {
@@ -349,30 +660,37 @@ export const circuitTools: AgentTool[] = [
             `"${metadataId}" is a board. Use add_board with a supported board_kind.`,
           );
         }
-        const spot = nextBoardSpot();
+        const spot = nextBoardSpot(kind);
         const id = useSimulatorStore.getState().addBoard(kind, spot.x, spot.y);
         return ok(
           JSON.stringify({ id, board_kind: kind, added_as: 'board' }),
           `added ${metadata.name} board`,
         );
       }
-      // Displays are wider than small parts; leave room for them. The tidy
-      // pass re-measures everything at the end of the turn anyway.
+      // Displays are wider than small parts. The estimate only picks the
+      // first slot; settleAddedPart re-measures the mounted element and
+      // refines it, like every later part does.
       const size =
         metadata.category === 'displays' ? { w: 220, h: 140 } : { w: 120, h: 120 };
-      const spot = nextFreeSpot(size);
+      const state = useSimulatorStore.getState();
+      const others = movableParts(state).map((component) => ({
+        id: component.id,
+        box: measureComponentBox(component),
+      }));
+      const spot = slotForPart(state, { id: 'pending', ...size }, others);
       const created = createComponentFromMetadata(metadata, spot.x, spot.y);
       const extra = (args as { properties?: Record<string, unknown> }).properties;
       if (extra && typeof extra === 'object') {
         created.properties = { ...created.properties, ...extra };
       }
       useSimulatorStore.getState().recordAddComponent(created as never);
+      const placed = await settleAddedPart(created, size);
       return ok(
         JSON.stringify({
           id: created.id,
           metadataId: created.metadataId,
-          x: created.x,
-          y: created.y,
+          x: placed.x,
+          y: placed.y,
         }),
         `added ${metadata.name}`,
       );
@@ -381,52 +699,52 @@ export const circuitTools: AgentTool[] = [
   {
     name: 'tidy_circuit',
     description:
-      'Arrange every part in a neat grid beside the board and re-route all auto-created wires. Moves all parts, including manually placed ones. Use when the user asks to tidy or arrange the circuit.',
+      'Re-pack every wired chain into its own vertical column beside the board (components in signal order, ground at the bottom) and re-route the auto-created wires. Unconnected parts go in a row past the last column. Moves all parts, including manually placed ones. Use only when the user explicitly asks to tidy or rearrange the circuit.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     async run(_args, _ctx) {
       const stopped = stoppedOrError();
       if (stopped) return stopped;
       const state = useSimulatorStore.getState();
-      const seated = new Set<string>();
-      for (const wire of state.wires) {
-        if (!wire.bb) continue;
-        seated.add(wire.start.componentId);
-        seated.add(wire.end.componentId);
-      }
-      const movable = state.components.filter(
-        (component) => !isBreadboard(component.metadataId) && !seated.has(component.id),
-      );
+      const movable = movableParts(state);
       if (movable.length === 0) {
         return ok(JSON.stringify({ moved: 0 }), 'nothing to tidy');
       }
       const area = unionBoxes(state.boards.map((board) => boardBox(board)));
-      const ordered = orderByConnectivity(
-        movable,
-        state.boards.map((board) => board.id),
-        state.wires,
-      );
-      // Anchor the row on the signal pin, not the board's top edge, so the
-      // board → first part wire runs straight across instead of dropping.
-      const boardIds = new Set(state.boards.map((board) => board.id));
-      let anchorY: number | undefined;
-      for (const wire of state.wires) {
-        const boardEnd = boardIds.has(wire.start.componentId)
-          ? wire.start
-          : boardIds.has(wire.end.componentId)
-            ? wire.end
-            : null;
-        if (!boardEnd || boardEnd.pinName.startsWith('GND')) continue;
-        anchorY =
-          anchorY === undefined ? boardEnd.y : Math.min(anchorY, boardEnd.y);
+      const positions = chainPositions(state);
+      const leftovers = movable.filter((component) => !positions.has(component.id));
+      if (positions.size === 0) {
+        // Nothing is wired yet: keep the parts in a compact row.
+        for (const [id, position] of computeTidyLayout(
+          movable.map((component) => {
+            const box = measureComponentBox(component);
+            return { id: component.id, w: box.w, h: box.h };
+          }),
+          area,
+          boardSignalAnchorY(state),
+        )) {
+          positions.set(id, position);
+        }
+      } else if (leftovers.length > 0) {
+        // Unconnected parts go in a row past the last column.
+        const chainedBoxes = [...positions.entries()].map(([id, position]) => {
+          const component = state.components.find((item) => item.id === id);
+          const box = component
+            ? measureComponentBox(component)
+            : { left: position.x, top: position.y, w: 80, h: 80 };
+          return { ...box, left: position.x, top: position.y };
+        });
+        const packedArea = unionBoxes([...state.boards.map((board) => boardBox(board)), ...chainedBoxes]);
+        for (const [id, position] of computeTidyLayout(
+          leftovers.map((component) => {
+            const box = measureComponentBox(component);
+            return { id: component.id, w: box.w, h: box.h };
+          }),
+          packedArea,
+          boardSignalAnchorY(state),
+        )) {
+          positions.set(id, position);
+        }
       }
-      const positions = computeTidyLayout(
-        ordered.map((component) => {
-          const box = measureComponentBox(component);
-          return { id: component.id, w: box.w, h: box.h };
-        }),
-        area,
-        anchorY,
-      );
       const before = state.components.map((component) => ({
         id: component.id,
         x: component.x,
@@ -597,7 +915,7 @@ export const circuitTools: AgentTool[] = [
             end.componentId,
           ]),
         ],
-        collectWireSegments(state.wires),
+        [],
       );
       const elbow = previewElbow(startPoint, endPoint.x, endPoint.y);
       const wire: Wire = {
@@ -611,9 +929,13 @@ export const circuitTools: AgentTool[] = [
         ),
         color: argString(args, 'color') || autoWireColor(end.pinName),
         autoRouted: true,
+        aiRouted: true,
       };
       state.addWire(wire);
       state.recalculateAllWirePositions();
+      // As soon as the chain closes, place its parts in the column layout so
+      // the model never leaves the canvas messy for a separate tidy pass.
+      applyChainPositions(useSimulatorStore.getState());
       return ok(
         JSON.stringify({
           wire_id: wire.id,

@@ -52,6 +52,14 @@ export interface Wire {
    * from older projects, which are treated as hand-authored.
    */
   autoRouted?: boolean;
+  /**
+   * Created by the AI panel. Its route takes the shortest orthogonal path
+   * (crossing other wires when that is shorter) instead of lane-ing beside
+   * them: a model wiring five parallel branches would otherwise spend the
+   * whole canvas on detours. Cleared with `autoRouted` once the user drags
+   * a segment.
+   */
+  aiRouted?: boolean;
 }
 
 export interface WireInProgress {

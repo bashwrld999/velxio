@@ -118,11 +118,19 @@ export function findFreeCell(
   return { x: start.x, y: start.y };
 }
 
+/** Parts per row. Fixed so adding the next part never re-flows the row
+ *  already on the canvas: item N keeps the exact slot it was placed in. */
+export const MAX_PARTS_PER_ROW = 4;
+
 /**
  * Arrange every item in a compact row beside the boards, centered on
  * `anchorY` (the connected board pin's height) so the signal wires run
- * horizontally. Up to four parts share one row; larger circuits wrap into
- * rows sized by the tallest part.
+ * horizontally. Four parts share a row; larger circuits wrap into rows sized
+ * by the tallest part.
+ *
+ * Positions are stable as items are appended: existing items keep their slot
+ * even when the row wraps or a taller part joins, which lets add_component
+ * drop a part exactly where the final row would put it.
  */
 export function computeTidyLayout(
   items: LayoutItem[],
@@ -132,8 +140,7 @@ export function computeTidyLayout(
   const positions = new Map<string, { x: number; y: number }>();
   if (items.length === 0) return positions;
 
-  const columns =
-    items.length <= 1 ? 1 : items.length <= 4 ? items.length : items.length <= 8 ? 2 : 3;
+  const columns = MAX_PARTS_PER_ROW;
   const startX = area ? area.left + area.w + 32 : 40;
   const tallest = Math.max(...items.map((item) => item.h));
   let centerY = anchorY ?? (area ? area.top + tallest / 2 : 40 + tallest / 2);

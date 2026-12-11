@@ -69,7 +69,7 @@ describe('runAiTurn', () => {
     expect(changes.length).toBeGreaterThan(1);
   });
 
-  it('tidies the circuit after a turn that changed it', async () => {
+  it('leaves the layout alone after a turn that changed the circuit', async () => {
     const doc = new Y.Doc();
     let request = 0;
     const stream = async function* () {
@@ -110,11 +110,12 @@ describe('runAiTurn', () => {
     });
 
     expect(execute).toHaveBeenCalledWith('add_component', expect.any(String), expect.anything());
-    expect(execute).toHaveBeenCalledWith('tidy_circuit', '{}', expect.anything());
-    expect(messages[1].tools.map((tool) => tool.name)).toEqual([
-      'add_component',
+    expect(execute).not.toHaveBeenCalledWith(
       'tidy_circuit',
-    ]);
+      expect.anything(),
+      expect.anything(),
+    );
+    expect(messages[1].tools.map((tool) => tool.name)).toEqual(['add_component']);
   });
 
   it('keeps partial text and marks the turn stopped on abort', async () => {

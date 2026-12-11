@@ -186,6 +186,42 @@ describe('circuit tools', () => {
     );
   });
 
+  it('lays out parallel chains as separate columns', async () => {
+    state.components = [
+      { id: 'r1', metadataId: 'resistor', x: 0, y: 0, properties: {} },
+      { id: 'l1', metadataId: 'led', x: 0, y: 0, properties: {} },
+      { id: 'r2', metadataId: 'resistor', x: 0, y: 0, properties: {} },
+      { id: 'l2', metadataId: 'led', x: 0, y: 0, properties: {} },
+    ];
+    const end = (componentId: string, pinName: string) => ({
+      componentId,
+      pinName,
+      x: 10,
+      y: 20,
+    });
+    state.wires = [
+      { id: 'w1', start: end('uno', '8'), end: end('r1', '1'), waypoints: [], color: '#22c55e' },
+      { id: 'w2', start: end('r1', '2'), end: end('l1', 'A'), waypoints: [], color: '#22c55e' },
+      { id: 'w3', start: end('l1', 'C'), end: end('uno', 'GND.1'), waypoints: [], color: '#000000' },
+      { id: 'w4', start: end('uno', '9'), end: end('r2', '1'), waypoints: [], color: '#22c55e' },
+      { id: 'w5', start: end('r2', '2'), end: end('l2', 'A'), waypoints: [], color: '#22c55e' },
+      { id: 'w6', start: end('l2', 'C'), end: end('uno', 'GND.1'), waypoints: [], color: '#000000' },
+    ];
+    const result = await run('tidy_circuit', {});
+    expect(result.ok).toBe(true);
+    const byId = new Map(
+      state.components.map((component) => [String(component.id), component]),
+    );
+    const r1 = byId.get('r1')!;
+    const l1 = byId.get('l1')!;
+    const r2 = byId.get('r2')!;
+    // One column per chain: the resistor and LED share an x, stacked 30 apart.
+    expect(r1.x).toBe(l1.x);
+    expect(Number(l1.y) - Number(r1.y)).toBe(30);
+    // The second GPIO gets the next column, clear of the first.
+    expect(Number(r2.x) - Number(r1.x)).toBeGreaterThan(100);
+  });
+
   it('adds a real board with add_board', async () => {
     const result = await run('add_board', { board_kind: 'arduino-uno' });
     expect(result.ok).toBe(true);

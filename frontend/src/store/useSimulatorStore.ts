@@ -5969,7 +5969,17 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
           // of the body blocked. Left out, routes ran along a resistor over
           // its bands and across a meter's face (velxio/velxio-prod#268).
           const rects = [
-            ...rectsById.map((r) => r.rect),
+            // A model-built wire goes straight into its part: keeping the
+            // endpoint bodies as obstacles made the router exit a pin via an
+            // arbitrary side corridor and wrap a loop around a resistor or
+            // LED that is already pin-aligned with its neighbour.
+            ...rectsById
+              .filter(
+                ({ id }) =>
+                  !wire.aiRouted ||
+                  (id !== wire.start.componentId && id !== wire.end.componentId),
+              )
+              .map((r) => r.rect),
             // Boards are obstacles too. The router carves the endpoint board's
             // escape corridor, so a pin can still leave its own board; other
             // boards repel the route instead of letting a cable cross them.
@@ -5990,12 +6000,14 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
             { x: wire.start.x, y: wire.start.y },
             { x: wire.end.x, y: wire.end.y },
             rects,
-            collectWireSegments(
-              updatedWires.filter(
-                (w, j) => pinned.has(w.id) && (j < i || !w.autoRouted || kept.has(w.id)),
-              ),
-              wire.id,
-            ),
+            wire.aiRouted
+              ? []
+              : collectWireSegments(
+                  updatedWires.filter(
+                    (w, j) => pinned.has(w.id) && (j < i || !w.autoRouted || kept.has(w.id)),
+                  ),
+                  wire.id,
+                ),
           );
           // routed === null means the PREVIEW elbow (longer-axis-first) is
           // clear — so that exact elbow must be materialised. Storing []

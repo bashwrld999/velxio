@@ -129,10 +129,13 @@ project page (`/projects/<id>`); the drawer opens once by itself on first use so
 the setup card is visible. It is not on the standalone editor (`/`), which has
 no shared document for the assistant to edit.
 
-Circuit edits are laid out automatically: each part goes into a measured grid
-beside the board, the auto-created wires are re-routed into parallel runs, and
-the canvas fits the whole circuit into view. The tidy pass moves every part,
-including ones placed by hand; a single undo restores the previous layout.
+Circuit edits are laid out as they are made: each new part lands beside the
+board, and once it is wired the parts of that chain settle into a vertical
+column (signal order top to bottom, ground at the bottom), with the columns
+ordered by the board pin that feeds them. Wires are routed straight into the
+aligned pins instead of looping around the part bodies. There is no automatic
+tidy pass after a turn; the **Tidy** button in the drawer header re-packs
+everything on demand and is a single undo step.
 
 There are two ways to configure it:
 
