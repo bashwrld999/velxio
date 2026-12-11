@@ -581,6 +581,83 @@ describe('runAiTurn', () => {
     expect(messages[1].status).toBe('done');
   });
 
+  it('asks for a behaviour assertion after a run', async () => {
+    const doc = new Y.Doc();
+    let request = 0;
+    const sequence = [
+      'add_component',
+      'compile',
+      'verify_circuit',
+      'run_simulation',
+      null,
+      'expect_serial',
+      null,
+    ];
+    const stream = async function* () {
+      const name = sequence[request];
+      request += 1;
+      if (!name) {
+        yield { content: 'done' };
+        yield { done: true };
+        return;
+      }
+      const args =
+        name === 'expect_serial'
+          ? '{"pattern":"LED 1","timeout_ms":0}'
+          : '{}';
+      yield {
+        toolCalls: [{ index: 0, id: `c${request}`, name, arguments: args }],
+      };
+    };
+    const execute = vi.fn(async (name: string) => {
+      if (name === 'check_wiring') {
+        return { ok: true as const, content: '{"complete":true}', summary: 'wiring' };
+      }
+      if (name === 'compile') {
+        return { ok: true as const, content: '{"success":true}', summary: 'compiled' };
+      }
+      if (name === 'verify_circuit') {
+        return { ok: true as const, content: '{"available":true,"errors":[]}', summary: 'verified' };
+      }
+      if (name === 'run_simulation') {
+        return {
+          ok: true as const,
+          content: '{"running":true,"serial_length":12,"serial_output":"LED 1 ON"}',
+          summary: 'running',
+        };
+      }
+      if (name === 'expect_serial') {
+        return {
+          ok: true as const,
+          content: '{"matched":true,"serial_length":12}',
+          summary: 'matched',
+        };
+      }
+      return { ok: true as const, content: '{}', summary: name };
+    });
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'blink it',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    expect(execute).toHaveBeenCalledWith(
+      'expect_serial',
+      expect.stringContaining('LED 1'),
+      expect.anything(),
+    );
+    expect(messages[1].text).toContain('done');
+  });
+
   it('keeps partial text and marks the turn stopped on abort', async () => {
     const doc = new Y.Doc();
     const controller = new AbortController();

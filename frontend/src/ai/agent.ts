@@ -60,6 +60,7 @@ const REPEAT_SENSITIVE = new Set([
   'compile',
   'run_simulation',
   'get_simulation_output',
+  'expect_serial',
 ]);
 
 /** Tools whose result describes the state, for the repeat guard. */
@@ -69,6 +70,7 @@ const INSPECTION_TOOLS = new Set([
   'read_file',
   'list_files',
   'search_files',
+  'read_pins',
 ]);
 
 function newId(prefix: string): string {
@@ -143,6 +145,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
   let compiledSinceChange = false;
   let verifiedSinceChange = false;
   let ranSinceChange = false;
+  let assertedSinceChange = false;
   let serialLength = 0;
   let lastCompileError: string | null = null;
   let gateNudges = 0;
@@ -184,8 +187,11 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
       if (circuitChanged && !ranSinceChange) {
         return 'The firmware compiled and verified. Call run_simulation with observe_ms and compare the serial output with what the user asked for before reporting completion.';
       }
-      if (circuitChanged && ranSinceChange && serialLength === 0) {
+      if (circuitChanged && ranSinceChange && serialLength === 0 && !assertedSinceChange) {
         return 'The simulation ran but produced no serial output, so the behaviour cannot be checked. Add Serial.begin and a Serial.print that reports the measured state, compile again, run, and read the output.';
+      }
+      if (circuitChanged && ranSinceChange && !assertedSinceChange) {
+        return 'The simulation ran but the output has not been checked. Call expect_serial with the text the user expects, or read_pins for the pin that should change, before reporting completion.';
       }
       return null;
     }
@@ -355,6 +361,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             compiledSinceChange = false;
             verifiedSinceChange = false;
             ranSinceChange = false;
+            assertedSinceChange = false;
             serialLength = 0;
             lastCompileError = null;
             stateVersion += 1;
@@ -363,6 +370,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             filesChanged = true;
             compiledSinceChange = false;
             ranSinceChange = false;
+            assertedSinceChange = false;
             serialLength = 0;
             lastCompileError = null;
             stateVersion += 1;
@@ -372,6 +380,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             if (compiled?.success === true) {
               compiledSinceChange = true;
               ranSinceChange = false;
+              assertedSinceChange = false;
               serialLength = 0;
               lastCompileError = null;
             } else if (compiled?.success === false) {
@@ -389,6 +398,9 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
               ranSinceChange = true;
               serialLength = Number(run.serial_length ?? 0) || 0;
             }
+          }
+          if (call.name === 'expect_serial' || call.name === 'read_pins') {
+            assertedSinceChange = true;
           }
         }
         flush(true);

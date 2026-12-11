@@ -11,7 +11,11 @@ import { createComponentFromMetadata } from '../../components/DynamicComponent';
 import { runEditorCommand } from '../../lib/editorCommands';
 import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { compileCode } from '../../services/compilation';
-import { useSimulatorStore } from '../../store/useSimulatorStore';
+import {
+  getBoardPinManager,
+  useSimulatorStore,
+} from '../../store/useSimulatorStore';
+import { pinNameToArduinoPin } from '../../simulation/spice/collectPinStates';
 import type { ComponentMetadata } from '../../types/component-metadata';
 import {
   BOARD_KIND_LABELS,
@@ -46,6 +50,8 @@ import {
   type Box,
 } from './layout';
 import {
+  argBoolean,
+  argNumber,
   argString,
   fail,
   ok,
@@ -1567,6 +1573,115 @@ export const circuitTools: AgentTool[] = [
           serial_output: tailText(live.output, 4_000),
         }),
         live.output.length > 0 ? `read ${live.output.length} serial chars` : 'no serial output yet',
+      );
+    },
+  },
+  {
+    name: 'expect_serial',
+    description:
+      'Wait for the running board\'s serial output to contain a piece of text (or match a regex), and report whether it appeared. Use this to prove a behaviour the user asked for instead of eyeballing the log.',
+    parameters: {
+      type: 'object',
+      properties: {
+        pattern: { type: 'string', description: 'Text to wait for, e.g. "LED 1" or "temperature:"' },
+        timeout_ms: { type: 'number', description: 'How long to wait, 0-8000 (default 3000)' },
+        regex: { type: 'boolean', description: 'Treat pattern as a JavaScript regular expression' },
+        board_id: { type: 'string', description: 'Optional board id; defaults to the active board' },
+      },
+      required: ['pattern'],
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const board = activeBoard(argString(args, 'board_id'));
+      if (!board) return fail('There is no board on the canvas.');
+      if (!board.running) {
+        return fail('The simulation is not running. Call run_simulation first.');
+      }
+      const pattern = argString(args, 'pattern');
+      if (!pattern) return fail('pattern is required.');
+      const asRegex = argBoolean(args, 'regex') === true;
+      let matcher: (text: string) => boolean;
+      if (asRegex) {
+        let regex: RegExp;
+        try {
+          regex = new RegExp(pattern);
+        } catch (err) {
+          return fail(`Invalid regular expression: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        matcher = (text) => regex.test(text);
+      } else {
+        matcher = (text) => text.includes(pattern);
+      }
+
+      const requested = argNumber(args, 'timeout_ms');
+      const timeout = requested === null ? 3000 : Math.min(8000, Math.max(0, requested));
+      const start = Date.now();
+      let output = boardSerial(board.id).output;
+      while (!matcher(output) && Date.now() - start < timeout) {
+        await waitMs(100);
+        output = boardSerial(board.id).output;
+      }
+      const matched = matcher(output);
+      return ok(
+        JSON.stringify({
+          matched,
+          pattern,
+          waited_ms: Date.now() - start,
+          serial_length: output.length,
+          serial_output: tailText(output, 2_000),
+        }),
+        matched ? `matched "${pattern}"` : `no match for "${pattern}"`,
+      );
+    },
+  },
+  {
+    name: 'read_pins',
+    description:
+      'Read the current digital level of board pins during a simulation (for example 13 or A0). Use it to check that a pin actually changed, not just that the sketch compiled.',
+    parameters: {
+      type: 'object',
+      properties: {
+        pins: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Pin labels such as "13" or "A0"',
+        },
+        board_id: { type: 'string', description: 'Optional board id; defaults to the active board' },
+      },
+      required: ['pins'],
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const board = activeBoard(argString(args, 'board_id'));
+      if (!board) return fail('There is no board on the canvas.');
+      const raw = (args as { pins?: unknown }).pins;
+      if (!Array.isArray(raw) || raw.length === 0) {
+        return fail('pins is required, for example ["13", "A0"].');
+      }
+      if (raw.length > 32) return fail('Read at most 32 pins at once.');
+      const manager = getBoardPinManager(board.id);
+      const pins: Array<Record<string, unknown>> = [];
+      const invalid: string[] = [];
+      for (const value of raw) {
+        const label = String(value).trim();
+        const number = pinNameToArduinoPin(label, board.boardKind as BoardKind);
+        if (number < 0) {
+          invalid.push(label);
+          continue;
+        }
+        const driven = manager?.peekPinState(number);
+        pins.push({
+          pin: label,
+          number,
+          state: manager?.getPinState(number) ? 'HIGH' : 'LOW',
+          driven: driven !== undefined,
+        });
+      }
+      return ok(
+        JSON.stringify({ board_id: board.id, running: board.running, pins, invalid }),
+        pins.length > 0
+          ? `read ${pins.length} pin${pins.length === 1 ? '' : 's'}`
+          : 'no pins could be resolved',
       );
     },
   },

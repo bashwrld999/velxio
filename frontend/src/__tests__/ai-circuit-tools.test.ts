@@ -18,6 +18,7 @@ const state = {
       serialOutput: '',
     },
   ],
+  pinStates: {} as Record<number, boolean>,
   components: [] as Array<Record<string, unknown>>,
   wires: [] as Array<Record<string, unknown>>,
   addBoard: vi.fn(() => 'uno2'),
@@ -44,6 +45,10 @@ vi.mock('../store/useSimulatorStore', () => ({
       Object.assign(state, patch);
     },
   },
+  getBoardPinManager: () => ({
+    getPinState: (pin: number) => Boolean(state.pinStates[pin]),
+    peekPinState: (pin: number) => state.pinStates[pin],
+  }),
 }));
 
 vi.mock('../utils/pinPositionCalculator', () => ({
@@ -169,6 +174,7 @@ beforeEach(() => {
   state.components = [];
   state.wires = [];
   state.running = false;
+  state.pinStates = {};
   vi.mocked(boardPinPosition).mockReturnValue({ x: 5, y: 6 });
 });
 
@@ -552,5 +558,50 @@ describe('circuit tools', () => {
     const result = await run('compile', {});
     expect(result.ok).toBe(true);
     expect(result.ok && result.content).toContain('"success":true');
+  });
+});
+
+describe('behaviour assertions', () => {
+  it('matches serial text while the board runs', async () => {
+    state.boards[0].running = true;
+    state.boards[0].serialOutput = 'LED 1 ON\r\nLED 2 ON\r\n';
+    const result = await run('expect_serial', { pattern: 'LED 2', timeout_ms: 0 });
+    expect(result.ok).toBe(true);
+    const payload = JSON.parse(result.ok ? result.content : '{}');
+    expect(payload.matched).toBe(true);
+    expect(payload.serial_output).toContain('LED 2 ON');
+  });
+
+  it('reports a missing serial pattern', async () => {
+    state.boards[0].running = true;
+    state.boards[0].serialOutput = 'LED 1 ON\r\n';
+    const result = await run('expect_serial', { pattern: 'LED 9', timeout_ms: 0 });
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(result.ok ? result.content : '{}').matched).toBe(false);
+  });
+
+  it('refuses to assert before the simulation runs', async () => {
+    const result = await run('expect_serial', { pattern: 'LED', timeout_ms: 0 });
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toContain('run_simulation');
+  });
+
+  it('reads resolved digital pin states', async () => {
+    state.boards[0].running = true;
+    state.pinStates[13] = true;
+    const result = await run('read_pins', { pins: ['13', 'A0'] });
+    const payload = JSON.parse(result.ok ? result.content : '{}');
+    expect(payload.pins[0]).toMatchObject({
+      pin: '13',
+      number: 13,
+      state: 'HIGH',
+      driven: true,
+    });
+    expect(payload.pins[1]).toMatchObject({
+      pin: 'A0',
+      number: 14,
+      state: 'LOW',
+      driven: false,
+    });
   });
 });

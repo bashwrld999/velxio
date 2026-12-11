@@ -42,6 +42,7 @@ export function buildSystemPrompt(): string {
     'After build_circuit or a wiring change, call check_wiring and fix every blocking issue. compile refuses while the audit is incomplete, so wire the circuit before writing firmware.',
     'Before saying a circuit is finished, call verify_circuit and fix its errors (LED overcurrent, shorts, source conflicts, overpower). Treat warnings as hints, not blockers.',
     'After a successful compile, call run_simulation with observe_ms and compare the serial output with what the user asked for. If it is empty, call get_simulation_output with wait_ms; if still empty, add Serial.begin(115200) and a Serial.print that reports the measured state, then compile and run again.',
+    'Prove the behaviour instead of eyeballing it: call expect_serial with the text the user expects (for example "LED 1" or "temperature:"), or read_pins for the pin that should change. If the assertion fails, fix the circuit or sketch and run it again.',
     'Do not call tidy_circuit unless the user explicitly asks to rearrange everything; it re-packs the whole canvas.',
     'add_board, add_component and build_circuit return the new ids; use those ids in connect_pins without re-reading the circuit.',
     'Do not call list_files or read_circuit just to start; the state above is current. Read only when you need exact pin names or file contents.',
