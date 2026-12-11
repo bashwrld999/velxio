@@ -34,6 +34,10 @@ import {
 import { autoWireColor, normalizeWireWaypoints, previewElbow } from '../../utils/wireUtils';
 import { isBreadboard } from '../../utils/breadboardNets';
 import {
+  auditWiring,
+  type WiringAuditResult,
+} from '../wiringAudit';
+import {
   boxesOverlap,
   computeTidyLayout,
   findFreeCell,
@@ -607,6 +611,61 @@ function nearestGroundPin(
 function knownIds(): string {
   const state = useSimulatorStore.getState();
   return [...state.boards.map((board) => board.id), ...state.components.map((c) => c.id)].join(', ');
+}
+
+/** Run the shared wiring audit against the live canvas. Geometry comes from
+ *  the mounted elements; a board/part that is not in the DOM yet is trusted
+ *  rather than reported as a bad pin. */
+function runWiringAudit(): WiringAuditResult {
+  const state = useSimulatorStore.getState();
+  return auditWiring(
+    {
+      boards: state.boards.map((board) => ({ id: board.id, boardKind: board.boardKind })),
+      components: state.components.map((component) => ({
+        id: component.id,
+        metadataId: component.metadataId,
+        properties: component.properties,
+      })),
+      wires: state.wires.map((wire) => ({
+        id: wire.id,
+        start: wire.start,
+        end: wire.end,
+        bb: wire.bb,
+      })),
+    },
+    {
+      boardPinExists: (auditBoard, pinName) => {
+        const board = useSimulatorStore
+          .getState()
+          .boards.find((item) => item.id === auditBoard.id);
+        if (!board) return true;
+        if (typeof document !== 'undefined' && !document.getElementById(board.id)) {
+          return true; // not mounted yet: do not invent a failure
+        }
+        return boardPinPosition(board, pinName) !== null;
+      },
+      componentPinExists: (auditComponent, pinName) => {
+        if (isBreadboard(auditComponent.metadataId)) return true;
+        if (
+          typeof document !== 'undefined' &&
+          !document.getElementById(auditComponent.id)
+        ) {
+          return true;
+        }
+        const pins = pinsFor(auditComponent.id);
+        if (pins.length > 0 && pins.includes(pinName)) return true;
+        // Fall through to the resolver so legacy pin spellings that the
+        // canvas already understands (GND.1 -> GND, D13 -> 13) stay valid.
+        return endpointFor(auditComponent.id, pinName) !== null;
+      },
+      componentPins: (auditComponent) => {
+        if (isBreadboard(auditComponent.metadataId)) return null;
+        const pins = pinsFor(auditComponent.id);
+        return pins.length > 0 ? pins : null;
+      },
+      isWiringSurface: (auditComponent) => isBreadboard(auditComponent.metadataId),
+    },
+  );
 }
 
 /** The canvas refuses wire gestures while a simulation runs; mirror that. */
@@ -1231,9 +1290,24 @@ export const circuitTools: AgentTool[] = [
     },
   },
   {
+    name: 'check_wiring',
+    description:
+      'Audit the canvas wiring: every part must have its required pins connected, every wire endpoint must resolve, and a board that drives external parts needs a common ground. Returns blocking issues and next actions. Compile refuses while the audit is incomplete.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    async run(_args, _ctx) {
+      const report = runWiringAudit();
+      return ok(
+        JSON.stringify(report),
+        report.complete
+          ? `wiring complete (${report.wire_count} wires)`
+          : `wiring incomplete: ${report.blocking_issues.length} issue(s)`,
+      );
+    },
+  },
+  {
     name: 'compile',
     description:
-      'Compile the project for its board and return the toolchain output. Call after editing code.',
+      'Compile the project for its board and return the toolchain output. Call after editing code. Refused while check_wiring reports blocking issues.',
     parameters: {
       type: 'object',
       properties: {
@@ -1250,6 +1324,14 @@ export const circuitTools: AgentTool[] = [
       if (!board) {
         return fail(
           'There is no board on the canvas. Call add_board first, for example board_kind "arduino-uno".',
+        );
+      }
+      const audit = runWiringAudit();
+      if (!audit.complete) {
+        return fail(
+          `Compile refused: the circuit is not fully wired. ${audit.next_actions.join(
+            ' ',
+          )} Call check_wiring for the full report.`,
         );
       }
       const fqbn = fqbnForLanguage(board.boardKind, board.languageMode);

@@ -119,6 +119,7 @@ vi.mock('../utils/wireUtils', () => ({
 }));
 
 import { boardPinPosition } from '../utils/boardGeometry';
+import { compileCode } from '../services/compilation';
 import { circuitTools } from '../ai/tools/circuit';
 
 const run = (name: string, args: unknown) =>
@@ -271,6 +272,79 @@ describe('circuit tools', () => {
     expect(Number(l1.y) - Number(r1.y)).toBe(30);
     // The second GPIO gets the next column, clear of the first.
     expect(Number(r2.x) - Number(r1.x)).toBeGreaterThan(100);
+  });
+
+  it('audits a fully wired chain as complete', async () => {
+    state.components = [
+      { id: 'r1', metadataId: 'resistor', x: 0, y: 0, properties: {} },
+      { id: 'l1', metadataId: 'led', x: 0, y: 0, properties: {} },
+    ];
+    const end = (componentId: string, pinName: string) => ({
+      componentId,
+      pinName,
+      x: 10,
+      y: 20,
+    });
+    state.wires = [
+      { id: 'w1', start: end('uno', '8'), end: end('r1', '1'), waypoints: [], color: '#22c55e' },
+      { id: 'w2', start: end('r1', '2'), end: end('l1', 'A'), waypoints: [], color: '#22c55e' },
+      { id: 'w3', start: end('l1', 'C'), end: end('uno', 'GND.1'), waypoints: [], color: '#000000' },
+    ];
+    const result = await run('check_wiring', {});
+    expect(result.ok).toBe(true);
+    expect(JSON.parse(result.ok ? result.content : '{}').complete).toBe(true);
+  });
+
+  it('reports a part with only one terminal wired', async () => {
+    state.components = [
+      { id: 'l1', metadataId: 'led', x: 0, y: 0, properties: {} },
+    ];
+    state.wires = [
+      {
+        id: 'w1',
+        start: { componentId: 'uno', pinName: '8', x: 5, y: 6 },
+        end: { componentId: 'l1', pinName: 'A', x: 10, y: 20 },
+        waypoints: [],
+        color: '#22c55e',
+      },
+    ];
+    const result = await run('check_wiring', {});
+    expect(result.ok).toBe(true);
+    const report = JSON.parse(result.ok ? result.content : '{}');
+    expect(report.complete).toBe(false);
+    expect(report.incomplete_components[0].component_id).toBe('l1');
+  });
+
+  it('refuses to compile an unwired circuit', async () => {
+    state.components = [
+      { id: 'l1', metadataId: 'led', x: 0, y: 0, properties: {} },
+    ];
+    state.wires = [];
+    const result = await run('compile', {});
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toContain('not fully wired');
+    expect((result as { error: string }).error).toContain('check_wiring');
+    expect(compileCode).not.toHaveBeenCalled();
+  });
+
+  it('refuses a board with signal wires but no ground', async () => {
+    state.components = [
+      { id: 'r1', metadataId: 'resistor', x: 0, y: 0, properties: {} },
+    ];
+    const end = (componentId: string, pinName: string) => ({
+      componentId,
+      pinName,
+      x: 10,
+      y: 20,
+    });
+    state.wires = [
+      { id: 'w1', start: end('uno', '8'), end: end('r1', '1'), waypoints: [], color: '#22c55e' },
+      { id: 'w2', start: end('r1', '2'), end: end('uno', '9'), waypoints: [], color: '#22c55e' },
+    ];
+    const result = await run('check_wiring', {});
+    const report = JSON.parse(result.ok ? result.content : '{}');
+    expect(report.complete).toBe(false);
+    expect(report.boards_without_ground).toContain('uno');
   });
 
   it('adds a real board with add_board', async () => {

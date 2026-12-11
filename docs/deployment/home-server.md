@@ -137,6 +137,12 @@ aligned pins instead of looping around the part bodies. There is no automatic
 tidy pass after a turn; the **Tidy** button in the drawer header re-packs
 everything on demand and is a single undo step.
 
+Before compiling, the assistant runs a wiring audit: every part needs its
+required pins connected, every wire endpoint must resolve, and a board that
+drives external parts needs a common ground. The compile tool is refused while
+the audit reports blocking issues, so the model has to finish the circuit
+instead of writing firmware around a half-wired canvas.
+
 There are two ways to configure it:
 
 1. **Each person brings their own AI.** Open the drawer, choose "Use my own
