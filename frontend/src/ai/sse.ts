@@ -5,7 +5,7 @@
  * number of network chunks, so the parser buffers until it sees a blank line.
  */
 
-import type { ProviderDelta, ToolCallDelta } from './types';
+import type { ProviderDelta, ToolCallDelta, Usage } from './types';
 
 export async function* parseSse(
   body: ReadableStream<Uint8Array>,
@@ -63,6 +63,34 @@ function asToolCalls(raw: unknown): ToolCallDelta[] | undefined {
   });
 }
 
+function asCount(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return Math.max(0, value);
+  if (typeof value === 'string') {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return Math.max(0, parsed);
+  }
+  return 0;
+}
+
+function asUsage(raw: unknown): Usage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const value = raw as Record<string, unknown>;
+  const prompt = asCount(value.prompt_tokens);
+  const completion = asCount(value.completion_tokens);
+  const total = asCount(value.total_tokens) || prompt + completion;
+  const details =
+    value.prompt_tokens_details && typeof value.prompt_tokens_details === 'object'
+      ? (value.prompt_tokens_details as Record<string, unknown>)
+      : null;
+  return {
+    prompt,
+    completion,
+    cached: asCount(details?.cached_tokens),
+    total,
+    estimated: false,
+  };
+}
+
 export async function* parseProviderStream(
   body: ReadableStream<Uint8Array>,
 ): AsyncGenerator<ProviderDelta> {
@@ -78,20 +106,29 @@ export async function* parseProviderStream(
       // A malformed keep-alive should not end a turn.
       continue;
     }
-    const choice = (
-      parsed as {
-        choices?: Array<{
-          delta?: { content?: unknown; tool_calls?: unknown };
-          finish_reason?: string | null;
-        }>;
-      }
-    )?.choices?.[0];
-    if (!choice) continue;
+    const envelope = parsed as {
+      model?: unknown;
+      usage?: unknown;
+      choices?: Array<{
+        delta?: { content?: unknown; tool_calls?: unknown };
+        finish_reason?: string | null;
+      }>;
+    };
+    const model = typeof envelope.model === 'string' ? envelope.model : undefined;
+    const usage = asUsage(envelope.usage);
+    const choice = envelope.choices?.[0];
+    if (!choice) {
+      // OpenAI sends usage on a final chunk with an empty choices array.
+      if (usage || model) yield { usage, model };
+      continue;
+    }
     const delta = choice.delta ?? {};
     yield {
       content: typeof delta.content === 'string' ? delta.content : undefined,
       toolCalls: asToolCalls(delta.tool_calls),
       finishReason: choice.finish_reason ?? undefined,
+      usage,
+      model,
     };
   }
 }

@@ -48,6 +48,38 @@ describe('parseProviderStream', () => {
     expect(deltas.at(-1)?.done).toBe(true);
   });
 
+  it('yields usage and the served model from a final chunk with no choices', async () => {
+    const deltas = await collect(
+      parseProviderStream(
+        bodyFrom([
+          'data: {"model":"m1","choices":[{"delta":{"content":"hi"}}]}\n\n',
+          'data: {"model":"m1","usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15,"prompt_tokens_details":{"cached_tokens":2}}}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      ),
+    );
+    expect(deltas[0].model).toBe('m1');
+    expect(deltas[1].usage).toEqual({
+      prompt: 10,
+      completion: 5,
+      cached: 2,
+      total: 15,
+      estimated: false,
+    });
+  });
+
+  it('falls back to prompt plus completion when total is absent', async () => {
+    const deltas = await collect(
+      parseProviderStream(
+        bodyFrom([
+          'data: {"usage":{"prompt_tokens":4,"completion_tokens":6}}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      ),
+    );
+    expect(deltas[0].usage).toMatchObject({ prompt: 4, completion: 6, total: 10 });
+  });
+
   it('accumulates tool calls split across chunks', async () => {
     const deltas = await collect(
       parseProviderStream(
