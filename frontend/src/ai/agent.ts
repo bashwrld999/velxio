@@ -8,7 +8,7 @@
  */
 
 import type * as Y from 'yjs';
-import { getSessionId, trimMessages } from './chatStore';
+import { addTurnUsage, getSessionId, trimMessages } from './chatStore';
 import { buildProviderMessages, buildSystemPrompt } from './prompt';
 import { streamCompletion } from './provider';
 import { executeTool, toolDefinitions } from './tools';
@@ -17,6 +17,7 @@ import type {
   ProviderSettings,
   StoredChatMessage,
   ToolTrace,
+  Usage,
 } from './types';
 
 export interface RunTurnOptions {
@@ -27,6 +28,8 @@ export interface RunTurnOptions {
   prompt: string;
   messages: StoredChatMessage[];
   provider: ProviderSettings;
+  /** Re-run the last user prompt without appending another user message. */
+  retry?: boolean;
   signal: AbortSignal;
   onChange: (messages: StoredChatMessage[]) => void;
   stream?: typeof streamCompletion;
@@ -104,7 +107,11 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
     status: 'streaming',
     tools: [],
   };
-  messages.push(userMessage, assistant);
+  if (options.retry) {
+    messages.push(assistant);
+  } else {
+    messages.push(userMessage, assistant);
+  }
 
   const emit = () => options.onChange(trimMessages([...messages]));
   emit();
@@ -125,6 +132,15 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
 
   let circuitChanged = false;
   let filesChanged = false;
+  let mutated = false;
+  const turnUsage: Usage = {
+    prompt: 0,
+    completion: 0,
+    cached: 0,
+    total: 0,
+    estimated: false,
+  };
+  let lastRequestUsage: Usage | null = null;
   let compiledSinceChange = false;
   let verifiedSinceChange = false;
   let ranSinceChange = false;
@@ -198,18 +214,23 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
   };
 
   try {
+    const tools =
+      options.provider.supportsTools === false ? undefined : toolDefinitions();
+
     for (let step = 0; step < MAX_STEPS; step++) {
       const pending = new Map<number, PendingCall>();
       let content = '';
+      let requestUsage: Usage | null = null;
 
       for await (const delta of stream(
         {
           messages: conversation,
-          tools: toolDefinitions(),
+          tools,
           session_id: getSessionId(options.projectId),
           // Lower temperature keeps tool-call arguments predictable, which
           // means fewer failed tools and fewer round trips.
           temperature: 0.2,
+          model: options.provider.model || undefined,
           provider: providerOverride,
         },
         options.signal,
@@ -228,7 +249,17 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
           if (fragment.arguments) current.arguments += fragment.arguments;
           pending.set(fragment.index, current);
         }
+        if (delta.usage) requestUsage = delta.usage;
+        if (delta.model && !assistant.model) assistant.model = delta.model;
         if (delta.done) break;
+      }
+
+      if (requestUsage) {
+        turnUsage.prompt += requestUsage.prompt;
+        turnUsage.completion += requestUsage.completion;
+        turnUsage.cached += requestUsage.cached;
+        turnUsage.total += requestUsage.total;
+        lastRequestUsage = requestUsage;
       }
 
       if (options.signal.aborted) {
@@ -238,7 +269,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
 
       const calls = [...pending.values()].filter((call) => call.name);
       if (calls.length === 0) {
-        if (gateNudges < MAX_GATE_NUDGES) {
+        if (options.provider.supportsTools !== false && gateNudges < MAX_GATE_NUDGES) {
           const nudge = await completionNudge();
           if (options.signal.aborted) {
             assistant.status = 'stopped';
@@ -296,6 +327,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
           name: call.name,
           summary: result.ok ? result.summary : result.error,
           ok: result.ok,
+          detail: (result.ok ? result.content : result.error).slice(0, 800),
         };
         assistant.tools.push(trace);
         conversation.push({
@@ -304,6 +336,9 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
           content: result.ok ? result.content : result.error,
         });
         if (result.ok) {
+          if (CIRCUIT_MUTATIONS.has(call.name) || FILE_MUTATIONS.has(call.name)) {
+            mutated = true;
+          }
           if (CIRCUIT_MUTATIONS.has(call.name)) {
             circuitChanged = true;
             compiledSinceChange = false;
@@ -370,6 +405,23 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
   } finally {
     if (assistant.status === 'streaming') {
       assistant.status = options.signal.aborted ? 'stopped' : 'done';
+    }
+    if (turnUsage.total === 0 && assistant.status !== 'error') {
+      turnUsage.prompt = Math.ceil(JSON.stringify(conversation).length / 4);
+      turnUsage.completion = Math.ceil(assistant.text.length / 4);
+      turnUsage.total = turnUsage.prompt + turnUsage.completion;
+      turnUsage.estimated = true;
+    }
+    assistant.mutated = mutated;
+    if (turnUsage.total > 0) {
+      assistant.usage = { ...turnUsage };
+      addTurnUsage(options.projectId, {
+        model: assistant.model || options.provider.model || 'server-default',
+        usage: turnUsage,
+        promptTokens: lastRequestUsage
+          ? lastRequestUsage.prompt + lastRequestUsage.completion
+          : turnUsage.prompt + turnUsage.completion,
+      });
     }
     emit();
   }

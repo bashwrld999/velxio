@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 
 vi.mock('../ai/prompt', () => ({
@@ -13,8 +13,13 @@ vi.mock('../ai/tools', () => ({
 }));
 
 import { runAiTurn } from '../ai/agent';
+import { clearUsage, loadUsage } from '../ai/chatStore';
 
 const provider = { mode: 'server' as const, baseUrl: '', model: '', apiKey: '' };
+
+beforeEach(() => {
+  clearUsage('p1');
+});
 
 describe('runAiTurn', () => {
   it('runs a tool and records the trace on the private message', async () => {
@@ -63,7 +68,12 @@ describe('runAiTurn', () => {
     expect(messages.map((message) => message.role)).toEqual(['user', 'assistant']);
     expect(messages[1].text).toContain('Done.');
     expect(messages[1].tools).toEqual([
-      { name: 'read_file', summary: 'read sketch.ino', ok: true },
+      {
+        name: 'read_file',
+        summary: 'read sketch.ino',
+        ok: true,
+        detail: 'void setup(){}',
+      },
     ]);
     expect(messages[1].status).toBe('done');
     expect(changes.length).toBeGreaterThan(1);
@@ -215,6 +225,235 @@ describe('runAiTurn', () => {
     expect(request).toBe(3);
     expect(execute).toHaveBeenCalledTimes(2);
     expect(messages[1].text).toContain('three times');
+  });
+
+  it('records provider-reported usage on the answer and the project', async () => {
+    const doc = new Y.Doc();
+    const usage = { prompt: 10, completion: 5, cached: 2, total: 15, estimated: false };
+    const stream = async function* () {
+      yield { content: 'hi', usage, model: 'deepseek-v4.1-flash' };
+      yield { done: true };
+    };
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'hi',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+    });
+
+    expect(messages[1].usage).toEqual(usage);
+    expect(messages[1].model).toBe('deepseek-v4.1-flash');
+    expect(loadUsage('p1').turns).toBe(1);
+    expect(loadUsage('p1').lastModel).toBe('deepseek-v4.1-flash');
+  });
+
+  it('sums usage across the requests of one turn', async () => {
+    const doc = new Y.Doc();
+    let request = 0;
+    const stream = async function* () {
+      request++;
+      if (request === 1) {
+        yield {
+          usage: { prompt: 10, completion: 5, cached: 0, total: 15, estimated: false },
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'read_file',
+              arguments: '{"path":"sketch.ino"}',
+            },
+          ],
+        };
+      } else {
+        yield {
+          content: 'done',
+          usage: { prompt: 20, completion: 5, cached: 0, total: 25, estimated: false },
+        };
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async () => ({
+      ok: true as const,
+      content: 'x',
+      summary: 'read',
+    }));
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'go',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    expect(messages[1].usage).toMatchObject({ prompt: 30, completion: 10, total: 40 });
+  });
+
+  it('estimates tokens when the provider reports none', async () => {
+    const doc = new Y.Doc();
+    const stream = async function* () {
+      yield { content: 'a short answer' };
+      yield { done: true };
+    };
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'hello',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+    });
+
+    expect(messages[1].usage?.estimated).toBe(true);
+    expect(messages[1].usage?.total).toBeGreaterThan(0);
+  });
+
+  it('marks a turn that edited a file as mutated', async () => {
+    const doc = new Y.Doc();
+    let request = 0;
+    const stream = async function* () {
+      request++;
+      if (request === 1) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'write_file',
+              arguments: '{"path":"sketch.ino","content":"x"}',
+            },
+          ],
+        };
+      } else {
+        yield { content: 'written' };
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async () => ({
+      ok: true as const,
+      content: '{}',
+      summary: 'wrote sketch.ino',
+    }));
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'write it',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    expect(messages[1].mutated).toBe(true);
+  });
+
+  it('does not mark a text-only answer as mutated', async () => {
+    const doc = new Y.Doc();
+    const stream = async function* () {
+      yield { content: 'just talking' };
+      yield { done: true };
+    };
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'hi',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+    });
+
+    expect(messages[1].mutated).toBeFalsy();
+  });
+
+  it('retries without appending another user message', async () => {
+    const doc = new Y.Doc();
+    const stream = async function* () {
+      yield { content: 'again' };
+      yield { done: true };
+    };
+    const history = [
+      {
+        id: 'u1',
+        role: 'user' as const,
+        author: 'A',
+        text: 'hi',
+        ts: 1,
+        status: 'done' as const,
+        tools: [],
+      },
+    ];
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: '',
+      messages: history,
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      retry: true,
+    });
+
+    expect(messages.filter((message) => message.role === 'user')).toHaveLength(1);
+    expect(messages).toHaveLength(2);
+    expect(messages[1].text).toBe('again');
+  });
+
+  it('sends no tools to a model that cannot use them', async () => {
+    const doc = new Y.Doc();
+    let sent: { tools?: unknown } = {};
+    const stream = async function* (request: { tools?: unknown }) {
+      sent = request;
+      yield { content: 'chat only' };
+      yield { done: true };
+    };
+
+    const messages = await runAiTurn({
+      doc,
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'A',
+      prompt: 'hi',
+      messages: [],
+      provider: { ...provider, supportsTools: false },
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+    });
+
+    expect(sent.tools).toBeUndefined();
+    expect(messages[1].status).toBe('done');
   });
 
   it('keeps partial text and marks the turn stopped on abort', async () => {
