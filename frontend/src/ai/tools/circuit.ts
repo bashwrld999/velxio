@@ -94,6 +94,14 @@ function knownIds(): string {
   return [...state.boards.map((board) => board.id), ...state.components.map((c) => c.id)].join(', ');
 }
 
+/** The canvas refuses wire gestures while a simulation runs; mirror that. */
+function stoppedOrError(): ToolResult | null {
+  if (useSimulatorStore.getState().running) {
+    return fail('The simulation is running. Ask the user to press Stop before changing the circuit.');
+  }
+  return null;
+}
+
 export const circuitTools: AgentTool[] = [
   {
     name: 'read_circuit',
@@ -176,6 +184,8 @@ export const circuitTools: AgentTool[] = [
     async run(args, _ctx) {
       const metadataId = argString(args, 'metadata_id');
       if (!metadataId) return fail('metadata_id is required.');
+      const stopped = stoppedOrError();
+      if (stopped) return stopped;
       const registry = ComponentRegistry.getInstance();
       const metadata: ComponentMetadata | undefined = registry.getById(metadataId);
       if (!metadata) {
@@ -228,6 +238,8 @@ export const circuitTools: AgentTool[] = [
       if (!id || !property || value === undefined) {
         return fail('component_id, property and value are required.');
       }
+      const stopped = stoppedOrError();
+      if (stopped) return stopped;
       const state = useSimulatorStore.getState();
       const component = state.components.find((item) => item.id === id);
       if (!component) return fail(`No component "${id}". Known ids: ${knownIds()}.`);
@@ -252,6 +264,8 @@ export const circuitTools: AgentTool[] = [
     async run(args, _ctx) {
       const id = argString(args, 'component_id');
       if (!id) return fail('component_id is required.');
+      const stopped = stoppedOrError();
+      if (stopped) return stopped;
       const state = useSimulatorStore.getState();
       if (!state.components.some((item) => item.id === id)) {
         return fail(`No component "${id}". Known ids: ${knownIds()}.`);
@@ -284,6 +298,8 @@ export const circuitTools: AgentTool[] = [
       if (!fromComponent || !fromPin || !toComponent || !toPin) {
         return fail('from_component, from_pin, to_component and to_pin are required.');
       }
+      const stopped = stoppedOrError();
+      if (stopped) return stopped;
       const state = useSimulatorStore.getState();
       const start = endpointFor(fromComponent, fromPin);
       if (!start) {
@@ -338,6 +354,8 @@ export const circuitTools: AgentTool[] = [
     async run(args, _ctx) {
       const id = argString(args, 'wire_id');
       if (!id) return fail('wire_id is required.');
+      const stopped = stoppedOrError();
+      if (stopped) return stopped;
       const state = useSimulatorStore.getState();
       if (!state.wires.some((wire) => wire.id === id)) {
         return fail(`No wire "${id}".`);

@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 
 const state = {
   activeBoardId: 'uno',
+  running: false,
   boards: [
     {
       id: 'uno',
@@ -97,6 +98,7 @@ beforeEach(() => {
   state.removeWire.mockClear();
   state.components = [];
   state.wires = [];
+  state.running = false;
   vi.mocked(boardPinPosition).mockReturnValue({ x: 5, y: 6 });
 });
 
@@ -115,6 +117,14 @@ describe('circuit tools', () => {
     expect(state.recordAddComponent).toHaveBeenCalledWith(
       expect.objectContaining({ metadataId: 'led', properties: { color: 'red' } }),
     );
+  });
+
+  it('refuses circuit edits while the simulation runs', async () => {
+    state.running = true;
+    const result = await run('add_component', { metadata_id: 'led' });
+    expect(result.ok).toBe(false);
+    expect((result as { error: string }).error).toContain('Stop');
+    expect(state.recordAddComponent).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown component with suggestions', async () => {
