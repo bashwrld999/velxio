@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.ai import routes as ai_routes
+from fastapi import HTTPException
 
 
 def make_app():
@@ -307,3 +308,27 @@ def test_rate_limit(monkeypatch):
     body = {"messages": [{"role": "user", "content": "hi"}]}
     assert client.post("/api/ai/chat", json=body).status_code == 200
     assert client.post("/api/ai/chat", json=body).status_code == 429
+
+
+def test_validate_accepts_the_panel_tool_set():
+    """The panel sends 34 tools; the old 32-tool guard rejected every turn."""
+    tools = [
+        {"type": "function", "function": {"name": f"tool{i}", "parameters": {}}}
+        for i in range(34)
+    ]
+    ai_routes._validate(
+        ai_routes.ChatRequest(
+            messages=[{"role": "user", "content": "build"}],
+            tools=tools,
+        )
+    )
+
+    too_many = tools * 2
+    with pytest.raises(HTTPException) as raised:
+        ai_routes._validate(
+            ai_routes.ChatRequest(
+                messages=[{"role": "user", "content": "build"}],
+                tools=too_many,
+            )
+        )
+    assert raised.value.status_code == 422

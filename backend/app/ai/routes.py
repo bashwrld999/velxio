@@ -58,7 +58,7 @@ _LOCAL_HTTP_HOSTS = {"localhost", "127.0.0.1", "host.docker.internal"}
 _ALLOWED_ROLES = {"system", "user", "assistant", "tool"}
 _MAX_MESSAGES = 100
 _MAX_INPUT_CHARS = 200_000
-_MAX_TOOLS = 32
+_MAX_TOOLS = 64
 
 
 class CustomProvider(BaseModel):
