@@ -293,3 +293,24 @@ restore on a spare directory before you need it.
 - **People can see the app but realtime does nothing:** confirm only Caddy is
   exposed and that it proxies the whole site; Caddy handles WebSocket upgrades
   automatically.
+
+## Acceptance run — traffic intersection
+
+The AI's electronics work is accepted by building the course assignment
+end to end with a real provider:
+
+```bash
+# Vite on 5173 in one terminal, backend on 8001 in another, and
+# Chrome started with --remote-debugging-port=9222.
+node scripts/intersection-acceptance.mjs
+
+# Against the deployed instance (Caddy basic auth):
+FRONTEND=https://ohara.tplinkdns.com BASIC_AUTH=user:pass \
+  node scripts/intersection-acceptance.mjs
+```
+
+The script opens `/example/traffic-intersection-mega`, sends the assignment
+prompt, and waits (up to 30 minutes) for the eight-stage plan to finish. It
+prints a JSON report with the stage states, the LED count, the last answer
+and the elapsed time, and exits non-zero if a stage failed. Configure a
+provider in that browser first; the script uses the real one, not a mock.
