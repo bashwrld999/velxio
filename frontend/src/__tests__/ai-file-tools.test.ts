@@ -20,7 +20,11 @@ function docWith(files: Record<string, string>): Y.Doc {
 }
 
 const run = (name: string, args: unknown, doc: Y.Doc) =>
-  fileTools.find((tool) => tool.name === name)!.run(args, { doc, groupId: 'g1' });
+  fileTools.find((tool) => tool.name === name)!.run(args, {
+    doc,
+    groupId: 'g1',
+    projectId: 'p1',
+  });
 
 const textOf = (doc: Y.Doc, name: string) => {
   const meta = doc.getMap<string>('fileMeta');

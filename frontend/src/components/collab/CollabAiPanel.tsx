@@ -531,6 +531,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       const result = await executeTool('tidy_circuit', '{}', {
         doc,
         groupId: activeGroupId(),
+        projectId,
       });
       if (!result.ok) setError(result.error);
     } catch (err) {

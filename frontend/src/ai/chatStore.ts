@@ -18,49 +18,11 @@ export const CHAT_KEEP = 100;
 export const PROVIDER_KEY = 'velxio.ai.provider.v1';
 export const PROFILES_KEY = 'velxio.ai.providers.v1';
 
-const memory = new Map<string, string>();
-
-function hasLocalStorage(): boolean {
-  try {
-    return typeof window !== 'undefined' && !!window.localStorage;
-  } catch {
-    return false;
-  }
-}
-
-function read(key: string): string | null {
-  if (hasLocalStorage()) {
-    try {
-      return window.localStorage.getItem(key);
-    } catch {
-      // fall through to memory
-    }
-  }
-  return memory.get(key) ?? null;
-}
-
-function write(key: string, value: string): void {
-  if (hasLocalStorage()) {
-    try {
-      window.localStorage.setItem(key, value);
-      return;
-    } catch {
-      // quota or private mode: keep the in-memory copy
-    }
-  }
-  memory.set(key, value);
-}
-
-function remove(key: string): void {
-  if (hasLocalStorage()) {
-    try {
-      window.localStorage.removeItem(key);
-    } catch {
-      // ignore
-    }
-  }
-  memory.delete(key);
-}
+import {
+  storageRead as read,
+  storageRemove as remove,
+  storageWrite as write,
+} from './storage';
 
 export function chatKey(projectId: string): string {
   return `velxio.ai.chat.${projectId}.v1`;

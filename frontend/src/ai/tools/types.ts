@@ -4,6 +4,8 @@ export interface ToolContext {
   doc: Y.Doc;
   /** File group new files belong to (the active board's group). */
   groupId: string;
+  /** The project whose plan and chats the tools read. */
+  projectId: string;
 }
 
 export type ToolResult =

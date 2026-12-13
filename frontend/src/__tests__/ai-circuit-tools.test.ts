@@ -143,6 +143,7 @@ const run = (name: string, args: unknown) =>
   circuitTools.find((tool) => tool.name === name)!.run(args, {
     doc: new Y.Doc(),
     groupId: 'g1',
+    projectId: 'p1',
   });
 
 beforeEach(() => {

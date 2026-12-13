@@ -165,7 +165,11 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
    *  after a partial build, whatever its prose claims. Mirrors the stage gate
    *  in CircuitMuse's chat service. */
   const completionNudge = async (): Promise<string | null> => {
-    const ctx = { doc: options.doc, groupId: options.groupId };
+    const ctx = {
+      doc: options.doc,
+      groupId: options.groupId,
+      projectId: options.projectId,
+    };
     if (circuitChanged) {
       const wiring = await execute('check_wiring', '{}', ctx);
       if (wiring.ok) {
@@ -329,6 +333,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
         const result = await execute(call.name, call.arguments, {
           doc: options.doc,
           groupId: options.groupId,
+          projectId: options.projectId,
         });
         if (before) {
           mergeTurnJournal(
