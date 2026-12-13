@@ -13,6 +13,7 @@ import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { compileCode } from '../../services/compilation';
 import { electricalCompileError } from './compileGate';
 import { missingLibraryError } from './libraries';
+import { slotByName, slotLayout } from './scene';
 import {
   getBoardPinManager,
   useSimulatorStore,
@@ -931,6 +932,7 @@ export const circuitTools: AgentTool[] = [
       properties: {
         metadata_id: { type: 'string', description: 'Component metadata id, e.g. led' },
         properties: { type: 'object', description: 'Authored properties, e.g. {"color":"red"}' },
+        slot: { type: 'string', description: 'Scene slot, e.g. vehicle-n' },
       },
       required: ['metadata_id'],
       additionalProperties: false,
@@ -983,7 +985,21 @@ export const circuitTools: AgentTool[] = [
         created.properties = { ...created.properties, ...extra };
       }
       useSimulatorStore.getState().recordAddComponent(created as never);
-      const placed = await settleAddedPart(created, size);
+      const scene = slotByName(
+        typeof (args as { slot?: unknown }).slot === 'string'
+          ? String((args as { slot?: unknown }).slot).trim()
+          : '',
+      );
+      const placed = scene ? { x: scene.x, y: scene.y } : await settleAddedPart(created, size);
+      if (scene) {
+        useSimulatorStore.setState((current) => ({
+          components: current.components.map((component) =>
+            component.id === created.id
+              ? { ...component, x: scene.x, y: scene.y }
+              : component,
+          ),
+        }));
+      }
       return ok(
         JSON.stringify({
           id: created.id,
@@ -1013,6 +1029,10 @@ export const circuitTools: AgentTool[] = [
               properties: {
                 type: 'object',
                 description: 'Authored properties, e.g. {"value":"220"}',
+              },
+              slot: {
+                type: 'string',
+                description: 'Scene slot, e.g. vehicle-n or ped-north-left',
               },
             },
             required: ['ref', 'metadata_id'],
@@ -1064,6 +1084,7 @@ export const circuitTools: AgentTool[] = [
         ref: string;
         metadata: ComponentMetadata;
         properties: Record<string, unknown>;
+        slot: string;
       }> = [];
 
       for (const raw of rawComponents) {
@@ -1090,7 +1111,8 @@ export const circuitTools: AgentTool[] = [
           raw.properties && typeof raw.properties === 'object'
             ? (raw.properties as Record<string, unknown>)
             : {};
-        prepared.push({ ref, metadata, properties });
+        const slot = typeof raw.slot === 'string' ? raw.slot.trim() : '';
+        prepared.push({ ref, metadata, properties, slot });
         refToId.set(ref, ref);
       }
       if (errors.length > 0) return fail(errors.join(' '));
@@ -1153,6 +1175,36 @@ export const circuitTools: AgentTool[] = [
         return fail(`Circuit not built. ${wireErrors.slice(0, 4).join(' ')}`);
       }
 
+      const placeInSlots = () => {
+        const groups = new Map<
+          string,
+          Array<{ id: string; w: number; h: number }>
+        >();
+        additions.forEach((created, index) => {
+          const name = prepared[index]?.slot;
+          if (!name) return;
+          const box = measureComponentBox(created);
+          const list = groups.get(name) ?? [];
+          list.push({ id: created.id, w: box.w, h: box.h });
+          groups.set(name, list);
+        });
+        const updates = new Map<string, { x: number; y: number }>();
+        for (const [name, items] of groups) {
+          const scene = slotByName(name);
+          if (!scene) continue;
+          for (const [id, position] of slotLayout(scene, items)) {
+            updates.set(id, position);
+          }
+        }
+        if (updates.size === 0) return;
+        useSimulatorStore.setState((current) => ({
+          components: current.components.map((component) => {
+            const position = updates.get(component.id);
+            return position ? { ...component, x: position.x, y: position.y } : component;
+          }),
+        }));
+      };
+
       if (wires.length > 0) {
         const wireIds = new Set(wires.map((wire) => wire.id));
         useSimulatorStore.setState((current) => ({
@@ -1160,6 +1212,7 @@ export const circuitTools: AgentTool[] = [
         }));
         applyChainPositions(useSimulatorStore.getState());
         useSimulatorStore.getState().recalculateAllWirePositions();
+        placeInSlots();
 
         // One undo step for the whole build.
         const finalComponents = useSimulatorStore
@@ -1196,6 +1249,8 @@ export const circuitTools: AgentTool[] = [
           { applyNow: false },
         );
       }
+
+      if (wires.length === 0) placeInSlots();
 
       const wired = new Set<string>();
       for (const wire of wires) {

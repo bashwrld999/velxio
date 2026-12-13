@@ -263,6 +263,21 @@ describe('circuit tools', () => {
     );
   });
 
+  it('places slot-assigned parts in their slot', async () => {
+    const result = await run('build_circuit', {
+      components: [
+        { ref: 'l1', metadata_id: 'led', slot: 'vehicle-n' },
+        { ref: 'l2', metadata_id: 'led', slot: 'vehicle-n' },
+        { ref: 'l3', metadata_id: 'led' },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    const [a, b] = state.components as Array<{ x: number; y: number }>;
+    expect(a.x).toBe(720);
+    expect(a.y).toBe(120);
+    expect(b.y).toBeGreaterThan(a.y);
+  });
+
   it('reports new parts that were not wired', async () => {
     const result = await run('build_circuit', {
       components: [
