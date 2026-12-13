@@ -13,6 +13,8 @@ describe('traffic knowledge', () => {
   it('carries the phases, the matrix and the German strings', async () => {
     const text = await load('traffic');
     expect(text).toContain('Sicherheitszone');
+    expect(text).toContain('Scope');
+    expect(text).toContain('simple intersection');
     expect(text).toContain('red-yellow');
     expect(text).toContain('Table 3');
     expect(text).toContain('Gruen in');

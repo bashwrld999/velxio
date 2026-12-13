@@ -1,5 +1,29 @@
 # Traffic intersection — the assignment, phases and wiring
 
+## Scope
+
+Use this page only when the user asks for **the course assignment** or its
+special features (pedestrian signals, night mode, RTW priority, bus, tram,
+railroad crossing). If they ask for "a simple intersection with four
+approaches", build only what they named — usually four vehicle heads with
+red/yellow/green — and nothing from the sections below. The eight stages are
+for the assignment; for any other build use one `build` stage.
+
+## Assignment build stages (only when asked)
+
+When the user asks for the assignment, pass these stages to `plan_pins`:
+
+| id | title |
+| --- | --- |
+| `layout` | Skeleton and layout |
+| `traffic` | Vehicle and pedestrian behaviour |
+| `display` | LCD countdown and buzzers |
+| `night` | Night mode |
+| `rtw` | RTW priority |
+| `arrows` | Turn arrows and conflict matrix |
+| `bus` | Bus signal |
+| `tram` | Tram and railroad crossing |
+
 The course assignment is a four-way intersection on an Arduino Mega 2560,
 built in Velxio on breadboards. This page is the model's reference: the scene
 layout, the timings, the priority order and a precomputed conflict matrix.

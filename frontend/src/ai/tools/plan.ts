@@ -23,6 +23,20 @@ export const planPins: AgentTool = {
     type: 'object',
     properties: {
       board_kind: { type: 'string', description: 'e.g. arduino-mega' },
+      stages: {
+        type: 'array',
+        description:
+          'Optional build stages. Omit for a single "build" stage; the course assignment passes its own eight stages only when the user asks for the assignment.',
+        items: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            title: { type: 'string' },
+          },
+          required: ['id', 'title'],
+          additionalProperties: false,
+        },
+      },
       requests: {
         type: 'array',
         description: 'One entry per signal to place.',
@@ -74,8 +88,22 @@ export const planPins: AgentTool = {
     }
 
     const projectId = ctx.projectId;
+    const rawStages = (args as { stages?: unknown }).stages;
+    const stages = Array.isArray(rawStages)
+      ? rawStages
+          .map((entry) => {
+            const value = entry as { id?: unknown; title?: unknown };
+            return { id: String(value.id ?? '').trim(), title: String(value.title ?? '').trim() };
+          })
+          .filter((stage) => stage.id && stage.title)
+      : [];
     const plan =
-      loadBuildPlan(projectId) ?? createBuildPlan(projectId, 'Build plan');
+      loadBuildPlan(projectId) ??
+      createBuildPlan(
+        projectId,
+        'Build plan',
+        stages.length > 0 ? stages : [{ id: 'build', title: 'Build' }],
+      );
     const { assignments, unassigned } = allocatePins(boardKind, requests);
     plan.pinMap = {
       ...plan.pinMap,

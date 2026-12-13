@@ -23,7 +23,11 @@ import {
 } from '../../ai/chatStore';
 import { compactChat } from '../../ai/compact';
 import { runAiTurn } from '../../ai/agent';
-import { loadBuildPlan, planComplete } from '../../ai/buildPlan';
+import {
+  clearBuildPlan,
+  loadBuildPlan,
+  planComplete,
+} from '../../ai/buildPlan';
 import { nextStagePrompt, shouldAutoContinue } from '../../ai/staged';
 import { fetchModels, getAiStatus } from '../../ai/provider';
 import { createModelLoader } from '../../ai/modelLoader';
@@ -410,6 +414,13 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     }
   };
 
+  const resetPlan = () => {
+    if (busy) return;
+    clearBuildPlan(projectId);
+    setPlan(null);
+    autoContinueCountRef.current = 0;
+  };
+
   const continuePlan = () => {
     if (busy) return;
     const fresh = loadBuildPlan(projectId);
@@ -777,6 +788,16 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
               title="Continue the build plan"
             >
               Continue
+            </button>
+          )}
+          {plan && (
+            <button
+              type="button"
+              onClick={resetPlan}
+              disabled={busy}
+              title="Forget the build plan so a new task starts clean"
+            >
+              Reset plan
             </button>
           )}
           <label className="collab-ai-auto" title="Continue the build plan automatically">

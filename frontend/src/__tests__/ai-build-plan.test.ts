@@ -57,3 +57,35 @@ describe('plan_pins', () => {
     expect(Object.keys(loadBuildPlan('p1')!.pinMap)).toHaveLength(63);
   });
 });
+
+describe('plan_pins scope', () => {
+  const ctx = { doc: new Y.Doc(), groupId: 'g1', projectId: 'p2' };
+
+  it('does not assume the course assignment for a plain build', async () => {
+    await planPins.run(
+      {
+        board_kind: 'arduino-uno',
+        requests: [{ label: 'led1' }],
+      },
+      ctx,
+    );
+    const plan = loadBuildPlan('p2')!;
+    expect(plan.stages.map((stage) => stage.id)).toEqual(['build']);
+  });
+
+  it('uses the stages the caller names', async () => {
+    await planPins.run(
+      {
+        board_kind: 'arduino-uno',
+        requests: [{ label: 'led1' }],
+        stages: [
+          { id: 'layout', title: 'Layout' },
+          { id: 'code', title: 'Firmware' },
+        ],
+      },
+      { ...ctx, projectId: 'p3' },
+    );
+    const plan = loadBuildPlan('p3')!;
+    expect(plan.stages.map((stage) => stage.id)).toEqual(['layout', 'code']);
+  });
+});

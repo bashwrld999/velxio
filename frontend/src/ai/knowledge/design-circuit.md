@@ -5,8 +5,9 @@ into a plan the build can follow, instead of adding parts as you think of
 them.
 
 1. **Restate the behaviour in one paragraph.** What the circuit does, what
-   the user will see, and how it is proved. If the request is a course
-   assignment, read `get_knowledge('traffic')` first.
+   the user will see, and how it is proved. Read `get_knowledge('traffic')`
+   only when the user asks for the course assignment or its special
+   features; "a simple intersection" is just the heads they named.
 2. **List the parts and the values.** Every LED gets a series resistor and
    the resistor value is computed (see `get_knowledge('power')`). State the
    total current when many LEDs can be lit together.
