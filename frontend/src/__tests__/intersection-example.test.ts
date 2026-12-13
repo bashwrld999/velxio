@@ -39,7 +39,11 @@ describe('traffic intersection example', () => {
         expect(wired.has(`${part.id}:A`)).toBe(true);
         expect(wired.has(`${part.id}:C`)).toBe(true);
       }
-      if (part.type === 'wokwi-pushbutton' || part.type === 'wokwi-buzzer') {
+      if (part.type === 'wokwi-pushbutton') {
+        expect(wired.has(`${part.id}:1.l`)).toBe(true);
+        expect(wired.has(`${part.id}:2.l`)).toBe(true);
+      }
+      if (part.type === 'wokwi-buzzer') {
         expect(wired.has(`${part.id}:1`)).toBe(true);
         expect(wired.has(`${part.id}:2`)).toBe(true);
       }

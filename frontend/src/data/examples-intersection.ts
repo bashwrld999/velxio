@@ -137,8 +137,8 @@ BUTTONS.forEach(([name, pin, color], index) => {
     y: 900,
     properties: { color },
   });
-  wires.push(wire(`w-${name}-pin`, BOARD, pin, name, '1', '#ffaa00'));
-  wires.push(wire(`w-${name}-gnd`, name, '2', BOARD, GND, '#000000'));
+  wires.push(wire(`w-${name}-pin`, BOARD, pin, name, '1.l', '#ffaa00'));
+  wires.push(wire(`w-${name}-gnd`, name, '2.l', BOARD, GND, '#000000'));
 });
 
 /** One buzzer per pedestrian head; the two groups share A10 / A11. */
