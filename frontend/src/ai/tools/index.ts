@@ -1,9 +1,18 @@
 import type { ToolSchema } from '../types';
 import { circuitTools } from './circuit';
 import { fileTools } from './files';
+import { getBoardPinout, getComponentDocs, getKnowledge } from './knowledge';
+import { installLibraryTool } from './libraries';
 import type { AgentTool, ToolContext, ToolResult } from './types';
 
-export const allTools: AgentTool[] = [...fileTools, ...circuitTools];
+export const allTools: AgentTool[] = [
+  ...fileTools,
+  ...circuitTools,
+  getBoardPinout,
+  getComponentDocs,
+  getKnowledge,
+  installLibraryTool,
+];
 
 const MAX_RESULT_CHARS = 16_000;
 

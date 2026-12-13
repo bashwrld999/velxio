@@ -12,6 +12,7 @@ import { runEditorCommand } from '../../lib/editorCommands';
 import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { compileCode } from '../../services/compilation';
 import { electricalCompileError } from './compileGate';
+import { missingLibraryError } from './libraries';
 import {
   getBoardPinManager,
   useSimulatorStore,
@@ -1494,10 +1495,13 @@ export const circuitTools: AgentTool[] = [
           useSimulatorStore.getState().compileBoardProgram(board.id, program);
         }
       }
+      const missing = result.success
+        ? null
+        : missingLibraryError(result.stderr ?? '');
       const payload = {
         success: result.success,
         stdout: truncate(result.stdout ?? '', 4_000),
-        stderr: truncate(result.stderr ?? '', 4_000),
+        stderr: missing ?? truncate(result.stderr ?? '', 4_000),
       };
       return ok(
         JSON.stringify(payload),
