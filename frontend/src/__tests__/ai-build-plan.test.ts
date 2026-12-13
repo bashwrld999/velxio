@@ -22,6 +22,7 @@ describe('build plan', () => {
     expect(loadBuildPlan('p1')?.title).toBe('Intersection');
     const next = updateStage(plan, plan.stages[0]!.id, { status: 'done' });
     expect(planSummary(next)).toContain('1/8');
+    expect(planSummary(next)).toContain('traffic');
     expect(planComplete(next)).toBe(false);
   });
 

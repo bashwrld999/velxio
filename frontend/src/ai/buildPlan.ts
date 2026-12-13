@@ -151,5 +151,5 @@ export function planSummary(plan: BuildPlan): string {
       ? ` Failed: ${failed.map((stage) => stage.title).join(', ')}.`
       : '';
   if (!next) return `Build ${done}/${plan.stages.length} complete.${failure}`;
-  return `Build ${done}/${plan.stages.length} complete. Next: ${next.title}.${failure}`;
+  return `Build ${done}/${plan.stages.length} complete. Next: ${next.id} (${next.title}).${failure}`;
 }
