@@ -8,6 +8,7 @@ import { circuitExamples } from './examples-circuits';
 import { analogExamples } from './examples-analog';
 import { analogProjectExamples } from './examples-analog-projects';
 import { digitalExamples } from './examples-digital';
+import { intersectionExamples } from './examples-intersection';
 import { hundredDaysExamples } from './examples-100-days';
 // Pro overlay examples (the Pico W WiFi showcase) — resolves to the real list
 // when built with the overlay (VITE_PRO_BUILD), else an empty stub in OSS.
@@ -12951,6 +12952,7 @@ export const exampleProjects: ExampleProject[] = [
   ...analogExamples,
   ...analogProjectExamples,
   ...digitalExamples,
+  ...intersectionExamples,
   ...hundredDaysExamples,
   ...proExamples,
   ...epaperExamples,
