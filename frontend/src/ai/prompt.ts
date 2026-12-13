@@ -3,11 +3,13 @@
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
 import { summarizeCircuit } from './circuitSummary';
+import { planSummary } from './buildPlan';
+import type { BuildPlan } from './buildPlan';
 import type { ProviderMessage, StoredChatMessage } from './types';
 
 const MAX_CONTEXT_MESSAGES = 20;
 
-export function buildSystemPrompt(): string {
+export function buildSystemPrompt(plan?: BuildPlan | null): string {
   const editor = useEditorStore.getState();
   const simulator = useSimulatorStore.getState();
   const openFile = editor.files.find((file) => file.id === editor.activeFileId);
@@ -26,6 +28,7 @@ export function buildSystemPrompt(): string {
     '- tone() owns Timer2: do not analogWrite on pins 9 or 10. Prove behaviour with expect_serial or read_pins, never "looks right".',
     'Tools:',
     '- get_board_pinout before choosing pins; plan_pins before a multi-part build; get_knowledge for traffic, power, design-circuit, write-firmware and verify-build; update_plan at each stage boundary; install_library when compile reports a missing header.',
+    ...(plan ? [`- Build plan: ${planSummary(plan)}`] : []),
     'Circuit:',
     '- A microcontroller is a board, not a component: call add_board first (e.g. board_kind "arduino-uno"); add_component is for LEDs, resistors and other parts.',
     `- ${circuit.text}`,

@@ -6,7 +6,9 @@
 import {
   createBuildPlan,
   loadBuildPlan,
+  planSummary,
   saveBuildPlan,
+  updateStage,
 } from '../buildPlan';
 import { allocatePins } from '../pins';
 import { argString, fail, ok } from './types';
@@ -88,6 +90,52 @@ export const planPins: AgentTool = {
         unassigned: unassigned.map((request) => request.label),
       }),
       `allocated ${assignments.length} pins`,
+    );
+  },
+};
+
+export const updatePlan: AgentTool = {
+  name: 'update_plan',
+  description:
+    'Mark a build-plan stage active, done or failed and save the plan. Call at each stage boundary so the next turn resumes in the right place.',
+  parameters: {
+    type: 'object',
+    properties: {
+      stage_id: { type: 'string', description: 'Stage id, e.g. layout or traffic' },
+      status: { type: 'string', description: 'active, done or failed' },
+      note: { type: 'string', description: 'Optional short note' },
+    },
+    required: ['stage_id', 'status'],
+    additionalProperties: false,
+  },
+  async run(args, ctx) {
+    const stageId = argString(args, 'stage_id');
+    const status = argString(args, 'status');
+    if (!stageId) return fail('stage_id is required.');
+    if (status !== 'active' && status !== 'done' && status !== 'failed') {
+      return fail('status must be active, done or failed.');
+    }
+    const plan = loadBuildPlan(ctx.projectId);
+    if (!plan) return fail('There is no build plan for this project.');
+    let next = updateStage(plan, stageId, {
+      status,
+      note: argString(args, 'note') ?? undefined,
+    });
+    if (status === 'done') {
+      const pending = next.stages.find((stage) => stage.status === 'pending');
+      if (pending) next = updateStage(next, pending.id, { status: 'active' });
+    }
+    saveBuildPlan(next);
+    return ok(
+      JSON.stringify({
+        plan: planSummary(next),
+        stages: next.stages.map((stage) => ({
+          id: stage.id,
+          status: stage.status,
+          attempts: stage.attempts,
+        })),
+      }),
+      `stage ${stageId} ${status}`,
     );
   },
 };

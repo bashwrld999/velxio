@@ -14,6 +14,7 @@ vi.mock('../ai/tools', () => ({
 
 import { runAiTurn } from '../ai/agent';
 import { clearUsage, loadUsage } from '../ai/chatStore';
+import { createBuildPlan, saveBuildPlan } from '../ai/buildPlan';
 import { useEditorStore } from '../store/useEditorStore';
 
 const provider = { mode: 'server' as const, baseUrl: '', model: '', apiKey: '' };
@@ -759,5 +760,85 @@ describe('runAiTurn context budget', () => {
     expect(tools).toHaveLength(26);
     expect(String(tools[0]!.content).length).toBeLessThan(500);
     expect(String(tools.at(-1)!.content).length).toBe(2000);
+  });
+});
+
+describe('runAiTurn with a build plan', () => {
+  const runWith = (stream: unknown, execute: unknown, plan = createBuildPlan('p1', 'Intersection')) =>
+    runAiTurn({
+      doc: new Y.Doc(),
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'Alice',
+      prompt: 'continue',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+      plan,
+    });
+
+  it('stops a stage after three gate failures', async () => {
+    saveBuildPlan(createBuildPlan('p1', 'Intersection'));
+    const names = ['verify_circuit', 'check_wiring', 'compile'];
+    let request = 0;
+    const stream = async function* () {
+      request += 1;
+      if (request <= names.length) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: `c${request}`,
+              name: names[request - 1],
+              arguments: '{}',
+            },
+          ],
+        };
+      } else {
+        yield { content: 'Done.' };
+      }
+    };
+    const execute = vi.fn(async () => ({
+      ok: false as const,
+      error: 'electrical error',
+    }));
+
+    const messages = await runWith(stream, execute);
+    expect(messages.at(-1)!.text).toContain('failed three times');
+  });
+
+  it('resets the simulation speed before finishing', async () => {
+    const calls: string[] = [];
+    let request = 0;
+    const stream = async function* () {
+      request += 1;
+      if (request === 1) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: 'c1',
+              name: 'set_simulation_speed',
+              arguments: '{"speed":10}',
+            },
+          ],
+        };
+      } else {
+        yield { content: 'Done.' };
+      }
+    };
+    const execute = vi.fn(async (name: string, args: string) => {
+      calls.push(`${name} ${args}`);
+      if (name === 'set_simulation_speed' && args.includes('10')) {
+        return { ok: true as const, content: '{"speed":10}', summary: 'speed 10x' };
+      }
+      return { ok: true as const, content: '{"speed":1}', summary: 'speed 1x' };
+    });
+
+    await runWith(stream, execute);
+    expect(calls.at(-1)).toBe('set_simulation_speed {"speed":1}');
   });
 });

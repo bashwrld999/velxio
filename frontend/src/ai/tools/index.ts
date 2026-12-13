@@ -3,7 +3,7 @@ import { circuitTools } from './circuit';
 import { fileTools } from './files';
 import { getBoardPinout, getComponentDocs, getKnowledge } from './knowledge';
 import { installLibraryTool } from './libraries';
-import { planPins } from './plan';
+import { planPins, updatePlan } from './plan';
 import type { AgentTool, ToolContext, ToolResult } from './types';
 
 export const allTools: AgentTool[] = [
@@ -14,6 +14,7 @@ export const allTools: AgentTool[] = [
   getKnowledge,
   installLibraryTool,
   planPins,
+  updatePlan,
 ];
 
 const MAX_RESULT_CHARS = 16_000;

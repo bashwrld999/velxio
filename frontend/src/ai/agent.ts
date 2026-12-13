@@ -21,10 +21,18 @@ import {
   mergeTurnJournal,
   trimTurnJournal,
 } from './turnJournal';
+import {
+  currentStage,
+  recordStageAttempt,
+  saveBuildPlan,
+  stageExhausted,
+} from './buildPlan';
 import { compactConversation } from './contextBudget';
+import { stepsForTurn } from './staged';
 import { buildProviderMessages, buildSystemPrompt } from './prompt';
 import { streamCompletion } from './provider';
 import { executeTool, toolDefinitions } from './tools';
+import type { BuildPlan } from './buildPlan';
 import type {
   ProviderMessage,
   ProviderSettings,
@@ -48,11 +56,17 @@ export interface RunTurnOptions {
   onChange: (messages: StoredChatMessage[]) => void;
   stream?: typeof streamCompletion;
   execute?: typeof executeTool;
+  /** The project's build plan; a plan-driven turn gets more tool steps. */
+  plan?: BuildPlan | null;
+  /** Override the step budget (tests, debugging). */
+  maxSteps?: number;
 }
 
-const MAX_STEPS = 30;
 const FLUSH_MS = 80;
 const MAX_GATE_NUDGES = 4;
+
+/** Tools whose failure is a stage gate failure. */
+const GATE_TOOLS = new Set(['compile', 'verify_circuit', 'check_wiring']);
 
 /** Inspection tools whose repetition without a state change is a loop. */
 const REPEAT_SENSITIVE = new Set([
@@ -117,7 +131,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
   emit();
 
   const conversation: ProviderMessage[] = [
-    { role: 'system', content: buildSystemPrompt() },
+    { role: 'system', content: buildSystemPrompt(options.plan) },
     ...buildProviderMessages(messages.filter((message) => message.id !== assistant.id)),
   ];
 
@@ -152,6 +166,10 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
   let gateNudges = 0;
   let stateVersion = 0;
   const callCounts = new Map<string, number>();
+  let plan = options.plan ?? null;
+  let stageExhaustedFlag = false;
+  let speedChanged = false;
+  const maxSteps = options.maxSteps ?? stepsForTurn(plan);
 
   const parse = (value: string): Record<string, unknown> | null => {
     try {
@@ -227,7 +245,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
     const tools =
       options.provider.supportsTools === false ? undefined : toolDefinitions();
 
-    for (let step = 0; step < MAX_STEPS; step++) {
+    for (let step = 0; step < maxSteps; step++) {
       const pending = new Map<number, PendingCall>();
       let content = '';
       let requestUsage: Usage | null = null;
@@ -355,6 +373,10 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
           content: result.ok ? result.content : result.error,
         });
         if (result.ok) {
+          if (call.name === 'set_simulation_speed') {
+            const speed = parse(result.content)?.speed;
+            if (typeof speed === 'number' && speed !== 1) speedChanged = true;
+          }
           if (
             CIRCUIT_MUTATION_TOOLS.has(call.name) ||
             FILE_MUTATION_TOOLS.has(call.name)
@@ -409,10 +431,32 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             assertedSinceChange = true;
           }
         }
+        if (plan && GATE_TOOLS.has(call.name)) {
+          const compileFailed =
+            call.name === 'compile' &&
+            result.ok &&
+            parse(result.content)?.success === false;
+          if (!result.ok || compileFailed) {
+            const stage = currentStage(plan);
+            if (stage) {
+              plan = recordStageAttempt(plan, stage.id);
+              saveBuildPlan(plan);
+              if (stageExhausted(plan, stage.id)) {
+                assistant.text += `\n\n(Stopped: stage "${stage.title}" failed three times.)`;
+                stageExhaustedFlag = true;
+              }
+            }
+          }
+        }
         flush(true);
       }
 
-      if (step === MAX_STEPS - 1) {
+      if (stageExhaustedFlag) {
+        assistant.status = 'done';
+        break;
+      }
+
+      if (step === maxSteps - 1) {
         assistant.text += '\n\n(Stopped after the maximum number of tool steps.)';
         assistant.status = 'done';
       }
@@ -432,6 +476,17 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
       }]`;
     }
   } finally {
+    if (speedChanged) {
+      try {
+        await execute('set_simulation_speed', '{"speed":1}', {
+          doc: options.doc,
+          groupId: options.groupId,
+          projectId: options.projectId,
+        });
+      } catch {
+        // A reset failure must not hide the turn's result.
+      }
+    }
     if (assistant.status === 'streaming') {
       assistant.status = options.signal.aborted ? 'stopped' : 'done';
     }

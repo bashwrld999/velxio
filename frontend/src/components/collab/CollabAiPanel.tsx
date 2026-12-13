@@ -23,6 +23,8 @@ import {
 } from '../../ai/chatStore';
 import { compactChat } from '../../ai/compact';
 import { runAiTurn } from '../../ai/agent';
+import { loadBuildPlan, planComplete } from '../../ai/buildPlan';
+import { nextStagePrompt, shouldAutoContinue } from '../../ai/staged';
 import { fetchModels, getAiStatus } from '../../ai/provider';
 import { createModelLoader } from '../../ai/modelLoader';
 import {
@@ -118,6 +120,10 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   );
   const [testState, setTestState] = useState<string | null>(null);
   const [threadsOpen, setThreadsOpen] = useState(false);
+  const [plan, setPlan] = useState(() => loadBuildPlan(projectId));
+  const [autoContinue, setAutoContinue] = useState(true);
+  const autoContinueRef = useRef(autoContinue);
+  const autoContinueCountRef = useRef(0);
   const [threads, setThreads] = useState<ChatThread[]>(() => listChatThreads(projectId));
   const [messages, setMessages] = useState<StoredChatMessage[]>(() => loadChat(projectId));
   const [prompt, setPrompt] = useState('');
@@ -288,6 +294,10 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
   }, [awareness]);
 
   useEffect(() => {
+    autoContinueRef.current = autoContinue;
+  }, [autoContinue]);
+
+  useEffect(() => {
     return () => {
       abortRef.current?.abort();
       const awareness = useCollabStore.getState().awareness;
@@ -352,6 +362,8 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       saveChat(projectId, result);
       messagesRef.current = result;
       setMessages(result);
+      if (result.at(-1)?.status === 'error') failed = true;
+      setPlan(loadBuildPlan(projectId));
     } catch (err) {
       failed = true;
       setError(err instanceof Error ? err.message : String(err));
@@ -372,13 +384,31 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         queuedRef.current = null;
         setQueued(null);
         void sendPrompt(next, messagesRef.current);
+      } else if (!controller.signal.aborted && !failed && autoContinueRef.current) {
+        const fresh = loadBuildPlan(projectId);
+        if (fresh && shouldAutoContinue(fresh, { stopped: false, failed: false })) {
+          autoContinueCountRef.current += 1;
+          if (autoContinueCountRef.current <= 8) {
+            void sendPrompt(nextStagePrompt(fresh), messagesRef.current);
+          }
+        }
       }
     }
+  };
+
+  const continuePlan = () => {
+    if (busy) return;
+    const fresh = loadBuildPlan(projectId);
+    if (!fresh) return;
+    setPlan(fresh);
+    autoContinueCountRef.current = 0;
+    void sendPrompt(nextStagePrompt(fresh), messagesRef.current);
   };
 
   const handleSend = () => {
     const text = prompt.trim();
     if (!canSend(prompt, busy, modelResolved && !remoteTurn)) return;
+    autoContinueCountRef.current = 0;
     setPrompt('');
     setHistoryIndex(null);
     void sendPrompt(text, messagesRef.current);
@@ -725,6 +755,25 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
           >
             ☰
           </button>
+          {plan && !planComplete(plan) && (
+            <button
+              type="button"
+              onClick={continuePlan}
+              disabled={busy}
+              title="Continue the build plan"
+            >
+              Continue
+            </button>
+          )}
+          <label className="collab-ai-auto" title="Continue the build plan automatically">
+            <input
+              type="checkbox"
+              checked={autoContinue}
+              onChange={(event) => setAutoContinue(event.target.checked)}
+              disabled={busy}
+            />
+            Auto
+          </label>
           <button type="button" onClick={handleNewChat} disabled={busy} title="New chat">
             New
           </button>

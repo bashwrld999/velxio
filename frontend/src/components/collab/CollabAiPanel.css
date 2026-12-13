@@ -901,3 +901,16 @@
   border-color: transparent !important;
   color: var(--color-fg-muted);
 }
+
+.collab-ai-auto {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--color-fg-muted);
+  cursor: pointer;
+}
+
+.collab-ai-auto input {
+  margin: 0;
+}
