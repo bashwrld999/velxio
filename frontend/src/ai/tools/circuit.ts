@@ -1816,6 +1816,200 @@ export const circuitTools: AgentTool[] = [
     },
   },
   {
+    name: 'set_simulation_speed',
+    description:
+      'Set the local simulation playback speed (0.1x–10x). Use it to compress a long phase sequence before asserting it; reset to 1 afterwards.',
+    parameters: {
+      type: 'object',
+      properties: {
+        speed: { type: 'number', description: '0.1 to 10' },
+      },
+      required: ['speed'],
+      additionalProperties: false,
+    },
+    async run(args) {
+      const requested = argNumber(args, 'speed');
+      if (requested === null) return fail('speed is required.');
+      const speed = Math.max(0.1, Math.min(10, requested));
+      const state = useSimulatorStore.getState();
+      state.setSimulationSpeed(speed);
+      const applied = state.boards
+        .filter((board) => board.running)
+        .map((board) => board.id);
+      return ok(
+        JSON.stringify({ speed, applied_to: applied, local_only: true }),
+        `speed ${speed}x`,
+      );
+    },
+  },
+  {
+    name: 'capture_serial',
+    description:
+      'Collect every serial line the board prints during a window. Use it to read an ordered phase log that a single expect_serial cannot prove.',
+    parameters: {
+      type: 'object',
+      properties: {
+        duration_ms: { type: 'number', description: 'Window length, 0-8000' },
+        board_id: { type: 'string', description: 'Optional board id' },
+      },
+      additionalProperties: false,
+    },
+    async run(args) {
+      const board = activeBoard(argString(args, 'board_id'));
+      if (!board) return fail('There is no board on the canvas.');
+      const requested = argNumber(args, 'duration_ms');
+      const duration = requested === null ? 0 : Math.min(8000, Math.max(0, requested));
+      if (duration > 0) await waitMs(duration);
+      const live = boardSerial(board.id);
+      const lines = live.output.split(/\r?\n/).filter((line) => line.trim().length > 0);
+      return ok(
+        JSON.stringify({
+          board_id: board.id,
+          running: live.running,
+          chars: live.output.length,
+          lines,
+        }),
+        `captured ${lines.length} serial lines`,
+      );
+    },
+  },
+  {
+    name: 'expect_sequence',
+    description:
+      'Wait until the running board\'s serial output contains several patterns in order (e.g. RED, RED-YELLOW, GREEN). Use it instead of one substring to prove a phase sequence.',
+    parameters: {
+      type: 'object',
+      properties: {
+        patterns: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Patterns to match in this order',
+        },
+        timeout_ms: { type: 'number', description: 'How long to wait, 0-8000 (default 4000)' },
+        regex: { type: 'boolean', description: 'Treat each pattern as a JavaScript regular expression' },
+        board_id: { type: 'string', description: 'Optional board id' },
+      },
+      required: ['patterns'],
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const board = activeBoard(argString(args, 'board_id'));
+      if (!board) return fail('There is no board on the canvas.');
+      if (!board.running) {
+        return fail('The simulation is not running. Call run_simulation first.');
+      }
+      const raw = (args as { patterns?: unknown }).patterns;
+      if (!Array.isArray(raw) || raw.length === 0) {
+        return fail('patterns must contain at least one string.');
+      }
+      const patterns = raw.map((pattern) => String(pattern));
+      const asRegex = argBoolean(args, 'regex') === true;
+      let matchers: RegExp[] | null = null;
+      if (asRegex) {
+        try {
+          matchers = patterns.map((pattern) => new RegExp(pattern, 'g'));
+        } catch (error) {
+          return fail(
+            `Invalid regular expression: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+        }
+      }
+      const ordered = (text: string): boolean => {
+        let from = 0;
+        for (let index = 0; index < patterns.length; index += 1) {
+          if (matchers) {
+            const regex = new RegExp(matchers[index]!.source, 'g');
+            regex.lastIndex = from;
+            const match = regex.exec(text);
+            if (!match) return false;
+            from = match.index + match[0].length;
+          } else {
+            const found = text.indexOf(patterns[index]!, from);
+            if (found < 0) return false;
+            from = found + patterns[index]!.length;
+          }
+        }
+        return true;
+      };
+
+      const requested = argNumber(args, 'timeout_ms');
+      const timeout = requested === null ? 4000 : Math.min(8000, Math.max(0, requested));
+      const start = Date.now();
+      let output = boardSerial(board.id).output;
+      while (!ordered(output) && Date.now() - start < timeout) {
+        await waitMs(100);
+        output = boardSerial(board.id).output;
+      }
+      const matched = ordered(output);
+      return ok(
+        JSON.stringify({
+          matched,
+          patterns,
+          waited_ms: Date.now() - start,
+          serial_output: tailText(output, 2_000),
+        }),
+        matched ? `matched ${patterns.length} patterns in order` : 'sequence not found',
+      );
+    },
+  },
+  {
+    name: 'capture_pins',
+    description:
+      'Sample digital pin levels over a window during a run. Use it to prove a phase at the wire, not only in the firmware log.',
+    parameters: {
+      type: 'object',
+      properties: {
+        pins: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Pin labels such as "13" or "A0" (at most 32)',
+        },
+        duration_ms: { type: 'number', description: 'Window length, 0-8000' },
+        interval_ms: { type: 'number', description: 'Sample interval (default 100, min 20)' },
+        board_id: { type: 'string', description: 'Optional board id' },
+      },
+      required: ['pins'],
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
+      const board = activeBoard(argString(args, 'board_id'));
+      if (!board) return fail('There is no board on the canvas.');
+      const raw = (args as { pins?: unknown }).pins;
+      if (!Array.isArray(raw) || raw.length === 0) {
+        return fail('pins is required, for example ["13", "A0"].');
+      }
+      if (raw.length > 32) return fail('Capture at most 32 pins at once.');
+      const manager = getBoardPinManager(board.id);
+      const labels = raw.map((pin) => String(pin).trim());
+      const requested = argNumber(args, 'duration_ms');
+      const duration = requested === null ? 1000 : Math.min(8000, Math.max(0, requested));
+      const interval = Math.min(
+        1000,
+        Math.max(20, argNumber(args, 'interval_ms') ?? 100),
+      );
+      const start = Date.now();
+      const samples: Array<{ t_ms: number; pins: Record<string, string> }> = [];
+      for (;;) {
+        const levels: Record<string, string> = {};
+        for (const label of labels) {
+          const number = pinNameToArduinoPin(label, board.boardKind as BoardKind);
+          levels[label] =
+            number >= 0 && manager?.getPinState(number) ? 'HIGH' : 'LOW';
+        }
+        samples.push({ t_ms: Date.now() - start, pins: levels });
+        const elapsed = Date.now() - start;
+        if (elapsed >= duration || samples.length >= 200) break;
+        await waitMs(Math.min(interval, Math.max(0, duration - elapsed)));
+      }
+      return ok(
+        JSON.stringify({ board_id: board.id, running: board.running, samples }),
+        `captured ${samples.length} samples`,
+      );
+    },
+  },
+  {
     name: 'stop_simulation',
     description: 'Stop the running simulation (one board, or every running board).',
     parameters: {

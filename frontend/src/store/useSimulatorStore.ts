@@ -1884,6 +1884,9 @@ interface SimulatorState {
   startBoard: (boardId: string) => void;
   stopBoard: (boardId: string) => void;
   resetBoard: (boardId: string) => void;
+  /** Local playback speed for the running simulations (0.1–10). */
+  simulationSpeed: number;
+  setSimulationSpeed: (speed: number) => void;
 
   // ── Legacy single-board API (reads/writes activeBoardId board) ───────────
   /** @deprecated use boards[]/activeBoardId directly */
@@ -3060,6 +3063,17 @@ export const useSimulatorStore = create<SimulatorState>((set, get) => {
     // ── Multi-board state ─────────────────────────────────────────────────
     boards: [INITIAL_BOARD],
     activeBoardId: INITIAL_BOARD_ID,
+    simulationSpeed: 1,
+    setSimulationSpeed: (speed: number) => {
+      const next = Math.max(0.1, Math.min(10, speed));
+      set({ simulationSpeed: next });
+      for (const board of get().boards) {
+        const sim = getBoardSimulator(board.id) as
+          | { setSpeed?: (value: number) => void }
+          | undefined;
+        sim?.setSpeed?.(next);
+      }
+    },
 
     rebuildEsp32Bridge: (boardId: string): boolean => {
       const board = get().boards.find((b) => b.id === boardId);
