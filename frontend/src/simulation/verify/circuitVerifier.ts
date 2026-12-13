@@ -40,6 +40,7 @@ import { LED_UNLIMITED_AMPS } from '../ledLimits';
 import { isRatedResistor, resistorPowerRating } from '../parts/resistorRating';
 import { RGB_LED_CHANNELS, rgbLedSenseKey, rgbLedSenseSource } from '../rgbLed';
 import { gpioOverVoltages, wiredPinsByPart } from './gpioOverVoltage';
+import { ledSeriesFindings } from './ledSeries';
 import { readTransistor, transistorFindings, type RatingsLookup } from './transistorStress';
 import { flagProperty } from '../../utils/flagProperty';
 import type { TimeWaveforms } from '../spice/types';
@@ -69,6 +70,7 @@ export type WarningCode =
   | 'resistor-overpower'
   | 'led-no-current'
   | 'led-reverse-biased'
+  | 'led-no-resistor'
   | 'unsupported-sensor'
   | 'unpowered-net'
   | 'no-return-path'
@@ -1494,6 +1496,11 @@ export async function verifyCircuit(
       }
     }
   }
+
+  // The topology rule is independent of the solver: an LED with no
+  // resistance in its loop is wrong even when the operating point happens to
+  // converge (an ideal 5 V source is happy to push amperes through it).
+  errors.push(...ledSeriesFindings(input));
 
   return {
     errors,

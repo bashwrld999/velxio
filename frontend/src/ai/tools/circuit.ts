@@ -11,6 +11,7 @@ import { createComponentFromMetadata } from '../../components/DynamicComponent';
 import { runEditorCommand } from '../../lib/editorCommands';
 import { ComponentRegistry } from '../../services/ComponentRegistry';
 import { compileCode } from '../../services/compilation';
+import { electricalCompileError } from './compileGate';
 import {
   getBoardPinManager,
   useSimulatorStore,
@@ -1448,7 +1449,7 @@ export const circuitTools: AgentTool[] = [
   {
     name: 'compile',
     description:
-      'Compile the project for its board and return the toolchain output. Call after editing code. Refused while check_wiring reports blocking issues.',
+      'Compile the project for its board and return the toolchain output. Call after editing code. Refused while check_wiring reports blocking issues, and refused when verify_circuit reports an electrical error.',
     parameters: {
       type: 'object',
       properties: {
@@ -1475,6 +1476,8 @@ export const circuitTools: AgentTool[] = [
           )} Call check_wiring for the full report.`,
         );
       }
+      const electrical = electricalCompileError(await verifyCircuitFromStore());
+      if (electrical) return fail(electrical);
       const fqbn = fqbnForLanguage(board.boardKind, board.languageMode);
       if (!fqbn) return fail(`No compiler is available for ${board.boardKind}.`);
 
