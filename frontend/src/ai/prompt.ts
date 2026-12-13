@@ -2,6 +2,7 @@
 
 import { useEditorStore } from '../store/useEditorStore';
 import { useSimulatorStore } from '../store/useSimulatorStore';
+import { summarizeCircuit } from './circuitSummary';
 import type { ProviderMessage, StoredChatMessage } from './types';
 
 const MAX_CONTEXT_MESSAGES = 20;
@@ -11,19 +12,7 @@ export function buildSystemPrompt(): string {
   const simulator = useSimulatorStore.getState();
   const openFile = editor.files.find((file) => file.id === editor.activeFileId);
   const fileNames = editor.files.map((file) => file.name).join(', ') || '(none)';
-  const boards =
-    simulator.boards.map((board) => board.boardKind).join(', ') || '(none)';
-  const parts = simulator.components
-    .slice(0, 30)
-    .map((component) => `${component.id}(${component.metadataId})`)
-    .join(', ');
-  const wires = simulator.wires
-    .slice(0, 30)
-    .map(
-      (wire) =>
-        `${wire.start.componentId}:${wire.start.pinName}->${wire.end.componentId}:${wire.end.pinName}`,
-    )
-    .join(', ');
+  const circuit = summarizeCircuit(simulator);
 
   return [
     'You are Velxio AI, an electronics engineer inside a shared Arduino and electronics simulator. One or two people may edit at once: keep edits small and prefer edit_file.',
@@ -39,8 +28,7 @@ export function buildSystemPrompt(): string {
     '- get_board_pinout before choosing pins; plan_pins before a multi-part build; get_knowledge for traffic, power, design-circuit, write-firmware and verify-build; update_plan at each stage boundary; install_library when compile reports a missing header.',
     'Circuit:',
     '- A microcontroller is a board, not a component: call add_board first (e.g. board_kind "arduino-uno"); add_component is for LEDs, resistors and other parts.',
-    `- Boards on the canvas: ${boards}.`,
-    `- Parts: ${parts || '(none)'}. Wires: ${wires || '(none)'}.`,
+    `- ${circuit.text}`,
     `- Open file: ${openFile?.name ?? '(none)'}. Project files: ${fileNames}.`,
     '- Common part ids: led, resistor, pushbutton, buzzer, servo, lcd1602, neopixel, potentiometer, dht22, oled-ssd1306. Use search_components only for something else.',
     '- For a new circuit call build_circuit once with every part and wire, using refs such as led1 and r1. Send large builds in batches of about 12 chains. For edits use add_component and connect_pins.',

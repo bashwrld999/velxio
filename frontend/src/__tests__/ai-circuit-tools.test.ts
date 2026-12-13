@@ -185,6 +185,19 @@ describe('circuit tools', () => {
     expect(result.ok && result.content).toContain('uno');
   });
 
+  it('filters and paginates a large circuit', async () => {
+    state.components = [
+      { id: 'led1', metadataId: 'led', x: 0, y: 0, properties: { slot: 'vehicle-n' } },
+      { id: 'led2', metadataId: 'led', x: 0, y: 0, properties: { slot: 'vehicle-n' } },
+      { id: 'r1', metadataId: 'resistor', x: 0, y: 0, properties: { slot: 'vehicle-n' } },
+    ];
+    const result = await run('read_circuit', { type: 'led', limit: 1 });
+    const data = JSON.parse(result.ok ? result.content : '{}');
+    expect(data.total).toBe(2);
+    expect(data.shown).toBe(1);
+    expect(data.components[0].metadataId).toBe('led');
+  });
+
   it('adds a component from metadata', async () => {
     const result = await run('add_component', {
       metadata_id: 'led',

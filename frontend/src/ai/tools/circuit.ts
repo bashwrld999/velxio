@@ -794,9 +794,45 @@ export const circuitTools: AgentTool[] = [
     name: 'read_circuit',
     description:
       'Read the current circuit: boards, components (with their available pin names), and wires.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
-    async run(_args, _ctx) {
+    parameters: {
+      type: 'object',
+      properties: {
+        slot: { type: 'string', description: 'Only parts in this scene slot or group' },
+        type: { type: 'string', description: 'Only this metadata id, e.g. led' },
+        board_id: { type: 'string', description: 'Only parts wired to this board' },
+        limit: { type: 'number', description: 'Maximum parts to return (default 40, max 200)' },
+        offset: { type: 'number', description: 'Skip this many parts (pagination)' },
+      },
+      additionalProperties: false,
+    },
+    async run(args, _ctx) {
       const state = useSimulatorStore.getState();
+      const slot = argString(args, 'slot');
+      const type = argString(args, 'type');
+      const boardId = argString(args, 'board_id');
+      const limit = Math.min(200, Math.max(1, argNumber(args, 'limit') ?? 40));
+      const offset = Math.max(0, argNumber(args, 'offset') ?? 0);
+
+      let candidates = state.components;
+      if (type) candidates = candidates.filter((c) => c.metadataId === type);
+      if (slot) {
+        candidates = candidates.filter(
+          (c) => String(c.properties?.slot ?? 'unassigned') === slot,
+        );
+      }
+      if (boardId) {
+        const connected = new Set<string>();
+        for (const wire of state.wires) {
+          if (wire.start.componentId === boardId) connected.add(wire.end.componentId);
+          if (wire.end.componentId === boardId) connected.add(wire.start.componentId);
+        }
+        candidates = candidates.filter((c) => connected.has(c.id));
+      }
+
+      const total = candidates.length;
+      const page = candidates.slice(offset, offset + limit);
+      const shownIds = new Set(page.map((component) => component.id));
+      const boardIds = new Set(state.boards.map((board) => board.id));
       const boards = state.boards.map((board) => ({
         id: board.id,
         boardKind: board.boardKind,
@@ -805,7 +841,7 @@ export const circuitTools: AgentTool[] = [
         rotation: board.rotation ?? 0,
         pins: pinsFor(board.id),
       }));
-      const components = state.components.map((component) => ({
+      const components = page.map((component) => ({
         id: component.id,
         metadataId: component.metadataId,
         x: component.x,
@@ -813,15 +849,22 @@ export const circuitTools: AgentTool[] = [
         properties: component.properties,
         pins: pinsFor(component.id),
       }));
-      const wires = state.wires.map((wire) => ({
-        id: wire.id,
-        start: { componentId: wire.start.componentId, pinName: wire.start.pinName },
-        end: { componentId: wire.end.componentId, pinName: wire.end.pinName },
-        color: wire.color,
-      }));
+      const wires = state.wires
+        .filter(
+          (wire) =>
+            (shownIds.has(wire.start.componentId) ||
+              boardIds.has(wire.start.componentId)) &&
+            (shownIds.has(wire.end.componentId) || boardIds.has(wire.end.componentId)),
+        )
+        .map((wire) => ({
+          id: wire.id,
+          start: { componentId: wire.start.componentId, pinName: wire.start.pinName },
+          end: { componentId: wire.end.componentId, pinName: wire.end.pinName },
+          color: wire.color,
+        }));
       return ok(
-        JSON.stringify({ boards, components, wires }),
-        `read ${components.length} parts and ${wires.length} wires`,
+        JSON.stringify({ total, shown: components.length, boards, components, wires }),
+        `read ${components.length} of ${total} parts and ${wires.length} wires`,
       );
     },
   },
