@@ -15,6 +15,12 @@ import { electricalCompileError } from './compileGate';
 import { missingLibraryError } from './libraries';
 import { slotByName, slotLayout } from './scene';
 import {
+  defaultWireColor,
+  laneIndexFor,
+  laneOffset,
+  offsetWaypoints,
+} from './wireLanes';
+import {
   getBoardPinManager,
   useSimulatorStore,
 } from '../../store/useSimulatorStore';
@@ -1160,7 +1166,9 @@ export const circuitTools: AgentTool[] = [
           fromPin,
           refToId.get(to) ?? to,
           toPin,
-          typeof raw.color === 'string' ? raw.color : undefined,
+          typeof raw.color === 'string'
+            ? raw.color
+            : defaultWireColor(fromPin, toPin),
         );
         if ('error' in built) {
           wireErrors.push(built.error);
@@ -1213,6 +1221,23 @@ export const circuitTools: AgentTool[] = [
         applyChainPositions(useSimulatorStore.getState());
         useSimulatorStore.getState().recalculateAllWirePositions();
         placeInSlots();
+
+        // Bundles leaving one pin run side by side; mark them so a later
+        // recalculation keeps the offset instead of re-routing over it.
+        const lanes = laneIndexFor(wires);
+        if ([...lanes.values()].some((index) => index > 0)) {
+          useSimulatorStore.setState((current) => ({
+            wires: current.wires.map((wire) => {
+              const index = lanes.get(wire.id) ?? 0;
+              if (index === 0) return wire;
+              return {
+                ...wire,
+                autoRouted: false,
+                waypoints: offsetWaypoints(wire.waypoints ?? [], laneOffset(index)),
+              };
+            }),
+          }));
+        }
 
         // One undo step for the whole build.
         const finalComponents = useSimulatorStore
