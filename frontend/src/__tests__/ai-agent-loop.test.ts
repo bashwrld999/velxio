@@ -708,3 +708,56 @@ describe('runAiTurn', () => {
     expect(messages[1].text).toContain('401 bad key');
   });
 });
+
+describe('runAiTurn context budget', () => {
+  it('trims old tool results during a long turn', async () => {
+    const requests: Array<Array<{ role: string; content: unknown }>> = [];
+    let call = 0;
+    const stream = async function* (options: {
+      messages: Array<{ role: string; content: unknown }>;
+    }) {
+      requests.push(options.messages);
+      call += 1;
+      if (call <= 26) {
+        yield {
+          toolCalls: [
+            {
+              index: 0,
+              id: `c${call}`,
+              name: 'read_file',
+              arguments: JSON.stringify({ path: `f${call}.ino` }),
+            },
+          ],
+        };
+      } else {
+        yield { content: 'Done.' };
+        yield { done: true };
+      }
+    };
+    const execute = vi.fn(async () => ({
+      ok: true as const,
+      content: 'x'.repeat(2000),
+      summary: 'read',
+    }));
+
+    await runAiTurn({
+      doc: new Y.Doc(),
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'Alice',
+      prompt: 'read many files',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+    });
+
+    const last = requests.at(-1)!;
+    const tools = last.filter((message) => message.role === 'tool');
+    expect(tools).toHaveLength(26);
+    expect(String(tools[0]!.content).length).toBeLessThan(500);
+    expect(String(tools.at(-1)!.content).length).toBe(2000);
+  });
+});

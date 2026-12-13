@@ -21,6 +21,7 @@ import {
   mergeTurnJournal,
   trimTurnJournal,
 } from './turnJournal';
+import { compactConversation } from './contextBudget';
 import { buildProviderMessages, buildSystemPrompt } from './prompt';
 import { streamCompletion } from './provider';
 import { executeTool, toolDefinitions } from './tools';
@@ -233,7 +234,7 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
 
       for await (const delta of stream(
         {
-          messages: conversation,
+          messages: compactConversation(conversation),
           tools,
           session_id: getSessionId(options.projectId),
           // Lower temperature keeps tool-call arguments predictable, which
