@@ -126,7 +126,7 @@ tools fetch them.
 - `get_component_docs(component_id)` returns the shipped component doc
   (`component-docs/`) trimmed to wiring and pin notes.
 - `get_knowledge(topic)` returns a curated Markdown page from
-  `frontend/src/ai/knowledge/` (`traffic`, `power`, `firmware-patterns`).
+  `frontend/src/ai/knowledge/` (`traffic`, `power`, `design-circuit`, `write-firmware`, `verify-build`).
   The traffic page carries Tables 1–3, the scene slot map, the precomputed
   conflict matrix, the LCD strings and the priority order.
 
@@ -303,7 +303,8 @@ One instruction ("build the assignment") starts a plan:
 
 Each stage ends with a gate: `check_wiring`, `verify_circuit`, `compile`, and
 at least one assertion proving the new behaviour (stage 1 uses a compile and
-a serial "alive" line before its full layout). The agent does not start the next stage
+a serial "alive" line before its full layout). When a compile fails because a
+header is missing, the agent calls `install_library` and retries. The agent does not start the next stage
 until the gate passes; a failure is fixed in place, with at most 3 attempts
 per stage before it stops and reports the finding.
 
@@ -324,7 +325,9 @@ A full vehicle cycle is 13 s and the tram sequence is 29 s, but
 - Expose `AVRSimulator.setSpeed()` through the store and a
   `set_simulation_speed` tool (0.5×–10×). It is local, not synced, so the
   other person's view is untouched; the agent resets it to 1× at the end of a
-  turn that changed it. The golden example's integration test runs at 10×.
+  turn that changed it. The golden example's integration test compiles with a
+  `VELXIO_FAST` time scale so a 13 s cycle is testable without simulating
+  200 M instructions.
 - Add `capture_serial(duration_ms)` returning every line in the window, and
   `expect_sequence(patterns[], timeout_ms)` for ordered transitions. A single
   `expect_serial` match cannot prove red → red-yellow → green → yellow.
