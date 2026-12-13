@@ -23,6 +23,7 @@ import {
 } from './turnJournal';
 import {
   currentStage,
+  loadBuildPlan,
   recordStageAttempt,
   saveBuildPlan,
   stageExhausted,
@@ -437,6 +438,9 @@ export async function runAiTurn(options: RunTurnOptions): Promise<StoredChatMess
             result.ok &&
             parse(result.content)?.success === false;
           if (!result.ok || compileFailed) {
+            // update_plan may have advanced the plan during this turn; merge
+            // onto the stored copy instead of resurrecting the snapshot.
+            plan = loadBuildPlan(options.projectId) ?? plan;
             const stage = currentStage(plan);
             if (stage) {
               plan = recordStageAttempt(plan, stage.id);

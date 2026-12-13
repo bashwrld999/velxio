@@ -75,7 +75,8 @@ beforeAll(() => {
 });
 
 function boot() {
-  const sim = new AVRSimulator(new PinManager(), 'mega');
+  const pm = new PinManager();
+  const sim = new AVRSimulator(pm, 'mega');
   let output = '';
   sim.onSerialData = (chunk: string) => {
     output += chunk;
@@ -84,7 +85,7 @@ function boot() {
   // The canvas would hold the active-low buttons HIGH through their pull-ups;
   // drive that externally so the raw AVR does not read them as pressed.
   for (let pin = 54; pin <= 63; pin += 1) sim.setPinState(pin, true);
-  return { sim, output: () => output };
+  return { sim, output: () => output, pm };
 }
 
 function step(sim: AVRSimulator, count: number): void {
@@ -104,11 +105,21 @@ describe.runIf(AVAILABLE)('intersection firmware', () => {
     const { sim, output } = boot();
     step(sim, 20_000_000);
     const text = output();
-    expect(text).toContain('N=YELLOW');
-    expect(text).toContain('N=RED');
-    expect(text).toContain('PED=GREEN');
+    const yellow = text.indexOf('N=YELLOW');
+    const red = text.indexOf('N=RED');
+    const ped = text.indexOf('PNS=GREEN');
+    expect(yellow).toBeGreaterThanOrEqual(0);
+    expect(red).toBeGreaterThan(yellow);
+    expect(ped).toBeGreaterThan(red);
     expect(text).toContain('MODE=NIGHT');
     expect(text).toContain('N=YELLOW-FLASH');
     expect(text).toContain('RTW=E');
+
+    // The brief's hard rule: N/S vehicles may not be green while the N/S
+    // pedestrian heads are green.
+    for (const line of text.split('\n')) {
+      if (line.includes('N=GREEN')) expect(line).not.toContain('PNS=GREEN');
+    }
   });
+
 });

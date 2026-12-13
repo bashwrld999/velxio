@@ -336,6 +336,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
     setBusy(true);
     setError(null);
     let failed = false;
+    let planDriven = false;
     try {
       const result = await runAiTurn({
         doc,
@@ -347,6 +348,7 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         provider,
         signal: controller.signal,
         retry,
+        plan: loadBuildPlan(projectId),
         onChange: (next) => {
           messagesRef.current = next;
           setMessages(next);
@@ -363,6 +365,13 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
       messagesRef.current = result;
       setMessages(result);
       if (result.at(-1)?.status === 'error') failed = true;
+      planDriven =
+        text.startsWith('Continue with stage') ||
+        result.some((message) =>
+          message.tools?.some(
+            (tool) => tool.name === 'plan_pins' || tool.name === 'update_plan',
+          ),
+        );
       setPlan(loadBuildPlan(projectId));
     } catch (err) {
       failed = true;
@@ -384,7 +393,12 @@ export const CollabAiPanel: React.FC<CollabAiPanelProps> = ({ doc, projectId }) 
         queuedRef.current = null;
         setQueued(null);
         void sendPrompt(next, messagesRef.current);
-      } else if (!controller.signal.aborted && !failed && autoContinueRef.current) {
+      } else if (
+        planDriven &&
+        !controller.signal.aborted &&
+        !failed &&
+        autoContinueRef.current
+      ) {
         const fresh = loadBuildPlan(projectId);
         if (fresh && shouldAutoContinue(fresh, { stopped: false, failed: false })) {
           autoContinueCountRef.current += 1;

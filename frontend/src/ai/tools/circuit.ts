@@ -990,6 +990,11 @@ export const circuitTools: AgentTool[] = [
       if (extra && typeof extra === 'object') {
         created.properties = { ...created.properties, ...extra };
       }
+      const slotName =
+        typeof (args as { slot?: unknown }).slot === 'string'
+          ? String((args as { slot?: unknown }).slot).trim()
+          : '';
+      if (slotName) created.properties = { ...created.properties, slot: slotName };
       useSimulatorStore.getState().recordAddComponent(created as never);
       const scene = slotByName(
         typeof (args as { slot?: unknown }).slot === 'string'
@@ -1128,7 +1133,7 @@ export const circuitTools: AgentTool[] = [
         id: component.id,
         box: measureComponentBox(component),
       }));
-      const additions = prepared.map(({ ref, metadata, properties }) => {
+      const additions = prepared.map(({ ref, metadata, properties, slot }) => {
         const size =
           metadata.category === 'displays' ? { w: 220, h: 140 } : { w: 120, h: 120 };
         const spot = slotForPart(state, { id: ref, ...size }, layoutItems);
@@ -1138,6 +1143,7 @@ export const circuitTools: AgentTool[] = [
         });
         const created = createComponentFromMetadata(metadata, spot.x, spot.y);
         created.properties = { ...created.properties, ...properties };
+        if (slot) created.properties = { ...created.properties, slot };
         refToId.set(ref, created.id);
         return created;
       });
@@ -1176,26 +1182,27 @@ export const circuitTools: AgentTool[] = [
         }
         wires.push(built.wire);
       }
-      if (wireErrors.length > 0) {
-        useSimulatorStore.setState((current) => ({
-          components: current.components.filter((component) => !newIds.has(component.id)),
-        }));
-        return fail(`Circuit not built. ${wireErrors.slice(0, 4).join(' ')}`);
-      }
+      // Partial failure: keep the parts that were added and the wires that
+      // validated, and report the rejected entries. Re-emitting the whole
+      // batch would defeat the batching that keeps a 49-LED build inside the
+      // model's output budget.
+
 
       const placeInSlots = () => {
+        // Every slotted part, not just this batch: a later batch must not
+        // re-column the parts an earlier batch already placed.
         const groups = new Map<
           string,
           Array<{ id: string; w: number; h: number }>
         >();
-        additions.forEach((created, index) => {
-          const name = prepared[index]?.slot;
-          if (!name) return;
-          const box = measureComponentBox(created);
+        for (const component of useSimulatorStore.getState().components) {
+          const name = component.properties?.slot;
+          if (typeof name !== 'string' || !name.trim()) continue;
+          const box = measureComponentBox(component);
           const list = groups.get(name) ?? [];
-          list.push({ id: created.id, w: box.w, h: box.h });
+          list.push({ id: component.id, w: box.w, h: box.h });
           groups.set(name, list);
-        });
+        }
         const updates = new Map<string, { x: number; y: number }>();
         for (const [name, items] of groups) {
           const scene = slotByName(name);
@@ -1221,6 +1228,7 @@ export const circuitTools: AgentTool[] = [
         applyChainPositions(useSimulatorStore.getState());
         useSimulatorStore.getState().recalculateAllWirePositions();
         placeInSlots();
+        useSimulatorStore.getState().recalculateAllWirePositions();
 
         // Bundles leaving one pin run side by side; mark them so a later
         // recalculation keeps the offset instead of re-routing over it.
@@ -1292,8 +1300,15 @@ export const circuitTools: AgentTool[] = [
         .filter((created) => !wired.has(created.id))
         .map((created) => byRef.get(created.id) ?? created.id);
       return ok(
-        JSON.stringify({ components, wires: wires.length, unwired }),
-        `built ${additions.length} parts and ${wires.length} wires`,
+        JSON.stringify({
+          components,
+          wires: wires.length,
+          unwired,
+          errors: wireErrors,
+        }),
+        wireErrors.length > 0
+          ? `built ${additions.length} parts and ${wires.length} wires with ${wireErrors.length} rejected connection(s)`
+          : `built ${additions.length} parts and ${wires.length} wires`,
       );
     },
   },

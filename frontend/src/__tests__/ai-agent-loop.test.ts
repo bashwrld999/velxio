@@ -14,7 +14,11 @@ vi.mock('../ai/tools', () => ({
 
 import { runAiTurn } from '../ai/agent';
 import { clearUsage, loadUsage } from '../ai/chatStore';
-import { createBuildPlan, saveBuildPlan } from '../ai/buildPlan';
+import {
+  createBuildPlan,
+  loadBuildPlan,
+  saveBuildPlan,
+} from '../ai/buildPlan';
 import { useEditorStore } from '../store/useEditorStore';
 
 const provider = { mode: 'server' as const, baseUrl: '', model: '', apiKey: '' };
@@ -840,5 +844,52 @@ describe('runAiTurn with a build plan', () => {
 
     await runWith(stream, execute);
     expect(calls.at(-1)).toBe('set_simulation_speed {"speed":1}');
+  });
+});
+
+describe('runAiTurn plan freshness', () => {
+  it('does not resurrect a stale plan snapshot when a gate fails', async () => {
+    const advanced = createBuildPlan('p1', 'Intersection');
+    advanced.stages[0]!.status = 'done';
+    advanced.stages[1]!.status = 'active';
+    saveBuildPlan(advanced);
+    const stale = createBuildPlan('p1', 'Intersection');
+
+    let request = 0;
+    const stream = async function* () {
+      request += 1;
+      if (request === 1) {
+        yield {
+          toolCalls: [
+            { index: 0, id: 'c1', name: 'verify_circuit', arguments: '{}' },
+          ],
+        };
+      } else {
+        yield { content: 'Done.' };
+      }
+    };
+    const execute = vi.fn(async () => ({
+      ok: false as const,
+      error: 'electrical error',
+    }));
+
+    await runAiTurn({
+      doc: new Y.Doc(),
+      projectId: 'p1',
+      groupId: 'g1',
+      author: 'Alice',
+      prompt: 'continue',
+      messages: [],
+      provider,
+      signal: new AbortController().signal,
+      onChange: () => {},
+      stream: stream as never,
+      execute: execute as never,
+      plan: stale,
+    });
+
+    const stored = loadBuildPlan('p1')!;
+    expect(stored.stages[0]!.status).toBe('done');
+    expect(stored.stages[1]!.attempts).toBe(1);
   });
 });

@@ -272,10 +272,32 @@ describe('circuit tools', () => {
       ],
     });
     expect(result.ok).toBe(true);
-    const [a, b] = state.components as Array<{ x: number; y: number }>;
+    const [a, b] = state.components as Array<{
+      x: number;
+      y: number;
+      properties: Record<string, unknown>;
+    }>;
     expect(a.x).toBe(720);
     expect(a.y).toBe(120);
     expect(b.y).toBeGreaterThan(a.y);
+    expect(a.properties.slot).toBe('vehicle-n');
+
+    const read = await run('read_circuit', { slot: 'vehicle-n' });
+    const data = JSON.parse(read.ok ? read.content : '{}');
+    expect(data.total).toBe(2);
+  });
+
+  it('stores a slot on a single add so the summary can group it', async () => {
+    const result = await run('add_component', {
+      metadata_id: 'led',
+      slot: 'vehicle-n',
+    });
+    expect(result.ok).toBe(true);
+    expect(state.recordAddComponent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        properties: expect.objectContaining({ slot: 'vehicle-n' }),
+      }),
+    );
   });
 
   it('reports new parts that were not wired', async () => {

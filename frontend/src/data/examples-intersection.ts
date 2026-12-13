@@ -360,12 +360,16 @@ void updateNormal(uint32_t now) {
         pedAt = now;
       }
       break;
-    case ALL_RED:
-      if (elapsed >= T(4000)) {
+    case ALL_RED: {
+      // When the same axis is served again, its pedestrian green (which ends
+      // at 6 s) must be over before its vehicles get green at 7 s.
+      uint32_t hold = serviceAxis == (uint8_t)pedAxis ? T(6000) : T(4000);
+      if (elapsed >= hold) {
         phase = serviceAxis == 0 ? NS_RED_YELLOW : EW_RED_YELLOW;
         phaseAt = now;
       }
       break;
+    }
     case NS_RED_YELLOW:
       if (elapsed >= T(1000)) {
         phase = NS_GREEN;
@@ -579,9 +583,10 @@ void logState(uint32_t now) {
     delay(10);
   }
   char signature[64];
-  snprintf(signature, sizeof(signature), "N=%s W=%s MODE=%s PED=%s",
+  snprintf(signature, sizeof(signature), "N=%s W=%s MODE=%s PNS=%s PEW=%s",
            aspect(0, now), aspect(3, now), mode,
-           (pedIsGreen(0, now) || pedIsGreen(1, now)) ? "GREEN" : "RED");
+           pedIsGreen(0, now) ? "GREEN" : "RED",
+           pedIsGreen(1, now) ? "GREEN" : "RED");
   if (strcmp(signature, last) != 0) {
     strcpy(last, signature);
     char mainLine[80];
